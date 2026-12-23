@@ -31,6 +31,7 @@ import uuid
 
 HOME = os.environ['HOME']
 REPO = os.environ.get('DOTFILES_MACOS', f'{HOME}/dotfiles_macos')
+JULIA = os.environ.get('COMPY_PHYS_JULIA', f'{HOME}/Documents/compy_phys_julia') + '/bifurcation_metal'
 UTILS = os.path.join(REPO, 'utils')
 PURRTEX_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALLPAPER = f'{REPO}/wallpaper/mandelbrot_set_7680x4320.png'
@@ -161,10 +162,10 @@ def main_picture(x, y, width, height):
     w, h, upper = (width - 3 * GAP) // 2, (height - 3 * GAP) // 2, 647
     left, right = x + GAP, x + 2 * GAP + w
     Window(right, y + 2 * GAP + h, w, h, '/opt/homebrew/bin/mactop', title='mactop')
-    julia = Window(right, y + GAP, w, h, folder=f'{REPO}/demo')
+    julia = Window(right, y + GAP, w, h, folder=JULIA)
     plot = output(f'{os.path.dirname(KITTY)}/kitten icat --place 100x15@2x0 --scale-up demo/bifurcation.png')
     Window(left, y + 2 * GAP + upper, w, height - 3 * GAP - upper, *plot, title='kitten icat demo/bifurcation.png')
-    shell = Window(left, y + GAP, w, upper, folder=f'{REPO}/demo')
+    shell = Window(left, y + GAP, w, upper, folder=JULIA)
     time.sleep(2)
     julia.enter('clear', 0.4)
     julia.enter('bat -r 61:68 bifurcation_metal.jl', 0.6)
