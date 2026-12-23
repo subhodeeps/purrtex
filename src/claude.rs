@@ -4,7 +4,7 @@ use crate::util::quit;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, SystemTime};
@@ -49,7 +49,7 @@ impl Formula {
 pub struct Known {
     list: Vec<Formula>,
     /// Where a formula is in the list, or None if it is an example in code
-    places: HashMap<String, Option<usize>>,
+    names: HashMap<String, Option<usize>>,
     /// The neighbors of the formulas on the screen that are in no log, for example while a reply is being written
     previous: HashMap<String, Formula>,
     next: HashMap<String, Formula>,
@@ -57,23 +57,24 @@ pub struct Known {
 
 impl Known {
     pub fn find(&self, name: &str) -> Option<Option<&Formula>> {
-        self.places.get(name).map(|place| place.map(|k| &self.list[k]))
+        self.names.get(name).map(|place| place.map(|k| &self.list[k]))
     }
 
     /// Add the formulas of a message in Markdown.
     fn add(&mut self, markdown: &str) {
-        let math = r"(?s)\$\$(.+?)\$\$|(?<![\\$\w])\$(?=[^\s$])((?:\\.|[^$\\])+?)(?<!\s)\$(?![\w$])";
+        // a letter may follow LaTeX, as in $\mu$m, or a number, as in $n$th
+        let math = r"(?s)\$\$(.+?)\$\$|(?<![\\$\w])\$(?=[^\s$])((?:\\.|[^$\\])+?)(?<!\s)\$(?!\$)(?:(?!\w)|(?=(?:s|st|nd|rd|th)\b)|(?<=\\[A-Za-z]{2}[^$]{0,200}\$))";
         let code = r"(?ms)^\s*(`{3,}|~{3,}).*?(?:^\s*\1|\z)|(`+)(?!`).+?(?<!`)\2(?!`)";
         for part in re!(code).find_iter(markdown).flatten().filter(|m| m.as_str().contains('$')) {
             for m in re!(math).captures_iter(part.as_str()).flatten() {
-                self.places.entry(skeleton(m.get(1).or(m.get(2)).map_or("", |g| g.as_str()))).or_insert(None);
+                self.names.entry(skeleton(m.get(1).or(m.get(2)).map_or("", |g| g.as_str()))).or_insert(None);
             }
         }
         let prose = sub!(code, markdown, "`");
         for m in re!(math).captures_iter(&prose).flatten() {
             let Some(tex) = m.get(1).or(m.get(2)) else { continue };
             let name = skeleton(tex.as_str());
-            self.places.insert(name.clone(), Some(self.list.len()));
+            self.names.insert(name.clone(), Some(self.list.len()));
             self.list.push(Formula { name, tex: tex.as_str().to_string(), display: m.get(1).is_some() });
         }
     }
@@ -90,23 +91,29 @@ impl Known {
         }
     }
 
-    /// Where these formulas follow each other in a conversation, the last time.
-    fn position(&self, page: &[Formula]) -> Option<usize> {
-        self.list.windows(page.len().max(1)).rposition(|w| w.iter().zip(page).all(|(a, b)| a.name == b.name))
+    /// Where all or three of the formulas on the screen follow each other in a conversation, the last places first
+    fn places<'a>(&'a self, page: &'a [Formula], first: bool) -> impl Iterator<Item = usize> + 'a {
+        let some = page.len().min(3);
+        let few = if first { &page[..some] } else { &page[page.len() - some..] };
+        [page, few].into_iter().flat_map(move |part| {
+            let same = move |w: &[Formula]| w.iter().zip(part).all(|(a, b)| a.name == b.name);
+            let places = self.list.windows(part.len().max(1)).enumerate().rev().filter(move |(_, w)| same(w));
+            places.map(move |(k, _)| if first { k } else { k + part.len() })
+        })
     }
 
-    /// The formula before those on the screen.
-    pub fn before(&self, page: &[Formula]) -> Option<&Formula> {
+    /// The formula before those on the screen that agrees with what is visible of it.
+    pub fn before(&self, page: &[Formula], fits: impl Fn(&&Formula) -> bool) -> Option<&Formula> {
         let first = page.first()?;
-        let log = self.position(&page[..page.len().min(3)]).and_then(|k| self.list.get(k.checked_sub(1)?));
-        log.or_else(|| self.previous.get(&first.name))
+        let log = self.places(page, true).filter_map(|k| self.list.get(k.checked_sub(1)?)).find(&fits);
+        log.or_else(|| self.previous.get(&first.name).filter(&fits))
     }
 
-    /// The formula after those on the screen.
-    pub fn after(&self, page: &[Formula]) -> Option<&Formula> {
-        let (last, some) = (page.last()?, &page[page.len().saturating_sub(3)..]);
-        let log = self.position(some).and_then(|k| self.list.get(k + some.len()));
-        log.or_else(|| self.next.get(&last.name))
+    /// The formula after those on the screen that agrees with what is visible of it.
+    pub fn after(&self, page: &[Formula], fits: impl Fn(&&Formula) -> bool) -> Option<&Formula> {
+        let last = page.last()?;
+        let log = self.places(page, false).filter_map(|k| self.list.get(k)).find(&fits);
+        log.or_else(|| self.next.get(&last.name).filter(&fits))
     }
 }
 
@@ -144,18 +151,18 @@ fn message(line: &str) -> Option<(bool, Vec<String>)> {
     (!texts.is_empty()).then_some((user, texts))
 }
 
-/// What was added to a file since position `at`, up to the last complete line.
-fn news(path: &Path, at: &mut u64) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() <= *at {
-        return None;
+/// Read the complete lines that were added to a file since position `at`.
+fn news(path: &Path, at: &mut u64, mut take: impl FnMut(&str)) {
+    let Ok(mut file) = File::open(path) else { return };
+    if file.metadata().is_ok_and(|m| m.len() <= *at) || file.seek(SeekFrom::Start(*at)).is_err() {
+        return;
     }
-    file.seek(SeekFrom::Start(*at)).ok()?;
-    let mut data = Vec::new();
-    file.read_to_end(&mut data).ok()?;
-    data.truncate(data.iter().rposition(|&b| b == b'\n').map_or(0, |k| k + 1));
-    *at += data.len() as u64;
-    Some(String::from_utf8_lossy(&data).into_owned())
+    let (mut file, mut line) = (BufReader::with_capacity(1 << 16, file), Vec::new());
+    while file.read_until(b'\n', &mut line).is_ok() && line.ends_with(b"\n") {
+        *at += line.len() as u64;
+        take(&String::from_utf8_lossy(&line));
+        line.clear();
+    }
 }
 
 /// Read the logs in the background: first what is there, then each new message. `wake` is called after each addition.
@@ -167,9 +174,11 @@ pub fn watch(wake: impl Fn() + Send + 'static) -> Receiver<Vec<String>> {
         loop {
             let mut texts = Vec::new();
             for log in conversations(&here) {
-                let new = news(&log, read.entry(log.clone()).or_default()).unwrap_or_default();
-                let lines = new.lines().filter(|l| l.contains('$') && l.contains("\"text\"") | l.contains("\"user\""));
-                texts.extend(lines.filter_map(message).flat_map(|(_, texts)| texts).filter(|t| t.contains('$')));
+                news(&log, read.entry(log.clone()).or_default(), |line| {
+                    if line.contains('$') && (line.contains("\"text\"") || line.contains("\"user\"")) {
+                        texts.extend(message(line).into_iter().flat_map(|(_, texts)| texts).filter(|t| t.contains('$')));
+                    }
+                });
             }
             if !texts.is_empty() {
                 if send.send(texts).is_err() {
@@ -192,13 +201,11 @@ pub fn reply(back: usize) -> String {
     let here = here();
     let Some(log) = conversations(&here).pop() else { quit(&format!("purrtex: no Claude Code conversation in {}", here.display())) };
     let mut turns = vec![Vec::new()];
-    for (user, texts) in news(&log, &mut 0).unwrap_or_default().lines().filter_map(message) {
-        if user {
-            turns.push(Vec::new());
-        } else if let Some(turn) = turns.last_mut() {
-            turn.extend(texts);
-        }
-    }
+    news(&log, &mut 0, |line| match message(line) {
+        Some((true, _)) => turns.push(Vec::new()),
+        Some((false, texts)) => turns.last_mut().into_iter().for_each(|turn| turn.extend(texts.iter().cloned())),
+        None => {}
+    });
     let mut found: Vec<String> = turns.iter().filter(|t| !t.is_empty()).map(|t| t.join("\n\n")).collect();
     if back == 0 || back > found.len() {
         quit(&format!("purrtex: this conversation has {} replies", found.len()));

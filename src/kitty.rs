@@ -1,13 +1,12 @@
 //! Pictures in Kitty's graphics protocol, tied to a character so that they move with the text.
 
 use crate::math::Picture;
-use crate::util::Screen;
 use base64::{prelude::BASE64_STANDARD, Engine};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A number for a picture, from 1 to 2^24 - 1. It starts at a random place, so that windows and runs do not share numbers.
-fn number() -> u32 {
+pub fn number() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     if NEXT.load(Ordering::Relaxed) == 0 {
         let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
@@ -32,33 +31,49 @@ pub fn upload(png: &[u8], keep: bool) -> (u32, String) {
     (n, out)
 }
 
-/// One character cell with placement k of a picture tied to it. The cell holds a transparent
-/// pixel as a Unicode placeholder, and the picture is placed relative to it.
-fn anchor(picture: u32, k: usize, place: &str) -> String {
+/// The character to which a picture is tied. Kitty shows an image in its place, here a transparent pixel.
+pub const ANCHOR: char = '\u{10eeee}';
+
+/// The color of an anchor, which is its number
+pub fn color(n: u32) -> vt100::Color {
+    vt100::Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+/// Send the pixel of an anchor.
+pub fn anchor(n: u32) -> String {
+    format!("\x1b_Ga=T,U=1,i={n},p=1,f=32,s=1,v=1,c=1,r=1,q=2;AAAAAA==\x1b\\")
+}
+
+/// The character of an anchor
+pub fn cell(n: u32) -> String {
+    format!("\x1b[38;2;{};{};{}m{ANCHOR}\u{305}\u{305}\x1b[0m", n >> 16, n >> 8 & 255, n & 255)
+}
+
+/// Place a picture relative to an anchor.
+pub fn tie(picture: u32, n: u32, place: &str) -> String {
+    format!("\x1b_Ga=p,i={picture},p={n},P={n},Q=1,{place},q=2\x1b\\")
+}
+
+fn tied(picture: u32, place: &str) -> String {
     let n = number();
-    let (r, g, b) = (n >> 16, n >> 8 & 255, n & 255);
-    format!(
-        "\x1b_Ga=T,U=1,i={n},p=1,f=32,s=1,v=1,c=1,r=1,q=2;AAAAAA==\x1b\\\x1b[38;2;{r};{g};{b}m\u{10eeee}\u{305}\u{305}\x1b[0m\
-         \x1b_Ga=p,i={picture},p={k},P={n},Q=1,{place},q=2\x1b\\"
-    )
+    anchor(n) + &cell(n) + &tie(picture, n, place)
 }
 
 /// A picture in a line of text, over the first of its cells.
 pub fn inline(p: &Picture) -> String {
     let (n, data) = upload(&p.png, false);
-    data + &anchor(n, 1, &format!("V=-{},c={},r={}", p.up, p.cols, p.rows))
+    data + &tied(n, &format!("V=-{},c={},r={}", p.up, p.cols, p.rows))
 }
 
-/// A picture on lines of its own. Each line carries its strip, so it can scroll off the top line by line.
-pub fn block(png: &[u8], cols: usize, rows: usize, indent: usize) -> String {
+/// A picture as strips of one row each, for lines of its own, so that it can scroll off the screen line by line.
+pub fn block(png: &[u8], cols: usize, rows: usize) -> Vec<String> {
     let (w, h) = size(png);
-    let (n, mut out) = upload(png, false);
-    for k in 0..rows {
+    let (n, mut data) = upload(png, false);
+    let strip = |k: usize| {
         let (y, end) = (k * h / rows, (k + 1) * h / rows);
-        let strip = format!("x=0,y={y},w={w},h={},c={cols},r=1", (end - y).max(1));
-        out += &format!("{:indent$}{}\n", "", anchor(n, k + 1, &strip));
-    }
-    out
+        std::mem::take(&mut data) + &tied(n, &format!("x=0,y={y},w={w},h={},c={cols},r=1", (end - y).max(1)))
+    };
+    (0..rows).map(strip).collect()
 }
 
 /// Width and height of a PNG in pixels.
@@ -67,20 +82,7 @@ pub fn size(png: &[u8]) -> (usize, usize) {
     (number(16), number(20))
 }
 
-/// Show some rows of a picture at the cursor, or move it there. The text stays on top of it.
-pub fn place(n: u32, k: usize, cols: usize, crop: (usize, usize), screen: Screen, on_color: bool) -> String {
-    let (first, rows) = crop;
-    let (y, w, h) = (first * screen.ch, cols * screen.cw, rows * screen.ch);
-    let z = if on_color { -1 } else { i32::MIN / 2 - 1 }; // above or below the colored background of a cell
-    format!("\x1b_Ga=p,i={n},p={k},x=0,y={y},w={w},h={h},c={cols},r={rows},C=1,z={z},q=2\x1b\\")
-}
-
-/// Take away one place of a picture.
-pub fn remove(n: u32, k: usize) -> String {
-    format!("\x1b_Ga=d,d=i,i={n},p={k},q=2\x1b\\")
-}
-
-/// Forget a picture.
+/// Forget a picture and what is tied to it.
 pub fn forget(n: u32) -> String {
     format!("\x1b_Ga=d,d=I,i={n},q=2\x1b\\")
 }

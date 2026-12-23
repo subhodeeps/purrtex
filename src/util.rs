@@ -1,7 +1,6 @@
 //! Regular expressions, the size of the window and other programs.
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// A regular expression, compiled at its first use.
@@ -26,27 +25,20 @@ macro_rules! sub {
     };
 }
 
-/// The groups of the first match, if any.
-macro_rules! find {
-    ($pattern:expr, $text:expr) => {
-        re!($pattern).captures($text).ok().flatten()
-    };
-}
-
 /// The window in columns, and one cell in pixels
 #[derive(Clone, Copy)]
-pub struct Screen {
+pub struct Cells {
     pub cols: usize,
     pub cw: usize,
     pub ch: usize,
 }
 
-pub fn screen() -> Screen {
+pub fn cells() -> Cells {
     let mut w = libc::winsize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: TIOCGWINSZ writes one winsize, which outlives the call. Without a terminal it stays zero.
     unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut w) };
     let cell = |pixels: u16, cells: u16, other| pixels.checked_div(cells).filter(|&n| n > 0).map_or(other, usize::from);
-    Screen { cols: if w.ws_col > 0 { w.ws_col.into() } else { 80 }, cw: cell(w.ws_xpixel, w.ws_col, 17), ch: cell(w.ws_ypixel, w.ws_row, 36) }
+    Cells { cols: if w.ws_col > 0 { w.ws_col.into() } else { 80 }, cw: cell(w.ws_xpixel, w.ws_col, 17), ch: cell(w.ws_ypixel, w.ws_row, 36) }
 }
 
 /// Print text. A reader that has gone, such as head, ends the program.
@@ -62,18 +54,26 @@ pub fn quit(message: &str) -> ! {
     std::process::exit(1)
 }
 
-pub fn which(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join(name)).find(|path| path.is_file())
+/// Whether pictures can be drawn: the output goes to a window of Kitty. The setting `term` can give TERM another value.
+/// tmux and an editor that was started from Kitty inherit the number of its window, but set variables of their own.
+pub fn is_kitty() -> bool {
+    let get = |name| std::env::var(name).unwrap_or_default();
+    let inside = !get("KITTY_WINDOW_ID").is_empty() && get("TMUX").is_empty() && matches!(get("TERM_PROGRAM").as_str(), "" | "kitty");
+    std::io::stdout().is_terminal() && (get("TERM") == "xterm-kitty" || inside)
 }
 
-/// The output of a program that reads `input`, and whether it succeeded.
-pub fn pipe(command: &mut Command, input: &str) -> Option<(String, bool)> {
-    let errors = if std::io::stderr().is_terminal() { Stdio::inherit() } else { Stdio::null() };
-    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(errors).spawn().ok()?;
+/// A text without the codes for styles and links
+pub fn plain(text: &str) -> String {
+    sub!(r"\x1b\[[\d;]*m|\x1b\]8;;[^\x1b]*\x1b\\", text, "")
+}
+
+/// The output of a program that reads `input`, or None if it fails.
+pub fn pipe(command: &mut Command, input: &str) -> Option<String> {
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut stdin = child.stdin.take()?;
     std::thread::scope(|threads| {
         threads.spawn(move || stdin.write_all(input.as_bytes())); // meanwhile its output is read, so neither side waits
         let done = child.wait_with_output().ok()?;
-        Some((String::from_utf8_lossy(&done.stdout).into_owned(), done.status.success()))
+        done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
     })
 }

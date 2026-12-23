@@ -36,6 +36,8 @@ pub struct Page {
     /// The formulas that are complete, in their order, and whether some are in no log
     pub whole: Vec<Formula>,
     pub new: bool,
+    /// Whether there is a dollar sign at all
+    pub dollars: bool,
 }
 
 /// A character with its row and column
@@ -47,18 +49,20 @@ struct Row {
     color: Color,
     /// Whether it is a row of a table
     table: bool,
+    dollar: bool,
 }
 
 impl Row {
     fn read(screen: &Screen, row: usize, cols: usize) -> Row {
         let color = screen.cell(row as u16, 0).map_or(Color::Default, |c| c.bgcolor());
-        let (mut text, mut stops) = (Vec::with_capacity(cols), Vec::new());
+        let (mut text, mut stops, mut dollar) = (Vec::with_capacity(cols), Vec::new(), false);
         for col in 0..cols {
             let Some(cell) = screen.cell(row as u16, col as u16) else { continue };
             let mut c = cell.contents().chars().next().unwrap_or(' ');
             if cell.is_wide_continuation() {
                 continue;
             }
+            dollar |= c == '$';
             if c == '│' || cell.bgcolor() != color {
                 stops.push(col);
                 c = if c == '│' { STOP } else { LABEL };
@@ -72,7 +76,7 @@ impl Row {
         let end = text.iter().rposition(|t| t.0 != ' ' && t.0 != LABEL).map_or(0, |k| k + 1);
         text.truncate(end);
         let table = text.iter().filter(|t| t.0 == STOP && stops.contains(&t.1)).count() > 1;
-        Row { text, stops, color, table }
+        Row { text, stops, color, table, dollar }
     }
 
     fn is_rule(&self) -> bool {
@@ -110,29 +114,41 @@ fn is_prose(tex: &str) -> bool {
     has!(r"(?:(?<![\\{A-Za-z])[A-Za-z]{2,}[,.;:]?\s+){3}", tex)
 }
 
-pub fn scan(screen: &Screen, known: &Known) -> Page {
+/// The formulas on a screen. On the main screen, whose lines move into the history, the first `main` rows are done.
+pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
     let (height, width) = screen.size();
     let (height, width) = (height.get() as usize, width.get() as usize);
     let rows: Vec<Row> = (0..height).map(|row| Row::read(screen, row, width)).collect();
     // Claude Code: a header line above, and an empty line and the input between two rules below
     let box_top = (0..height).rev().filter(|&r| rows[r].is_rule()).nth(1);
     let bottom = box_top.map_or(height, |r| if r > 0 && rows[r - 1].text.is_empty() { r - 1 } else { r });
-    let top = usize::from(rows[0].color != Color::Default);
+    let top = main.unwrap_or(usize::from(rows[0].color != Color::Default));
+    // a line is left alone while the cursor is on it
+    let cursor = (main.is_some() || !screen.hide_cursor()).then_some(usize::from(screen.cursor_position().0));
     let empty = |r: usize| r < top || r >= bottom || rows[r].text.is_empty();
 
+    // whether the terminal broke the line at its edge, inside a word
+    let flows = |r: usize| {
+        let full = |c: &vt100::Cell| c.is_wide_continuation() || !matches!(c.contents(), "" | " ");
+        screen.row_wrapped(r as u16) && screen.cell(r as u16, width as u16 - 1).is_some_and(full)
+    };
+
     let mut paragraphs: Vec<Vec<Place>> = Vec::new();
-    for r in 0..bottom {
+    for r in main.unwrap_or(0)..bottom {
         let row = &rows[r];
         if row.text.is_empty() || row.is_rule() {
             continue;
         }
-        let new = r == 0 || r == top || row.table || rows[r - 1].text.is_empty() || rows[r - 1].table || row.color != rows[r - 1].color || row.is_start();
+        let new = |above: &Row| row.table || above.text.is_empty() || above.table || row.color != above.color || row.is_start();
+        let new = paragraphs.is_empty() || r == top || !flows(r - 1) && new(&rows[r - 1]);
         if new {
             paragraphs.push(Vec::new());
         }
         if let Some(p) = paragraphs.last_mut() {
             p.extend(row.text.iter().map(|&(c, col)| (c, r, col)));
-            p.push((' ', r, width));
+            if !flows(r) {
+                p.push((' ', r, width));
+            }
         }
     }
 
@@ -153,7 +169,12 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
     let place = |tex: String, display: bool, p: &[Place], hidden: (usize, usize)| -> Option<Found> {
         let spans = spans(p);
         let (first, last) = (spans.first()?.row, spans.last()?.row);
+        if cursor.is_some_and(|row| (first..=last).contains(&row)) {
+            return None;
+        }
         let free = (hidden.0 > 0 || first == 0 || empty(first - 1), hidden.1 > 0 || empty(last + 1));
+        // a single line between two others is typeset like a formula in a sentence
+        let display = display && (hidden != (0, 0) || first < last || free.0 || free.1);
         Some(Found { tex, display, spans, hidden, free })
     };
 
@@ -169,12 +190,21 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
             let side = |k: Option<usize>| k.and_then(|k| p.get(k)).map_or(' ', |c| c.0);
             let word = |c: char| c.is_alphanumeric() || c == '$';
             let opens = double || !word(side(start.checked_sub(1))) && !side(Some(inner)).is_whitespace();
-            let end = end.filter(|&e| opens && (double || !p[e - 1].0.is_whitespace() && !word(side(Some(e + 1)))));
+            let end = end.filter(|&e| opens && (double || !p[e - 1].0.is_whitespace() && side(Some(e + 1)) != '$'));
+            // a letter may follow LaTeX, as in $\mu$m, and a formula of the log, as in $n$th
+            let end = end.filter(|&e| {
+                let next: String = p[e + 1..].iter().map(|c| c.0).take_while(|c| c.is_alphanumeric()).collect();
+                let inside = text(&p[inner..e]);
+                double || next.is_empty() || has!(r"\\[A-Za-z]{2}", &inside) || has!(r"^(s|st|nd|rd|th)$", &next) && known.find(&skeleton(&inside)).flatten().is_some()
+            });
+            // in the shell, ${a}${b} or $(a)$(b)
+            let bracket = |k| matches!(side(k), '{' | '(');
+            let end = end.filter(|&e| double || !bracket(Some(inner)) || !bracket(Some(e + 1)));
             let Some(end) = end else {
-                if p[0].1 == top && found.is_empty() && close.is_none() {
+                if main.is_none() && p[0].1 == top && found.is_empty() && close.is_none() {
                     close = Some((n, start, double));
                 }
-                if opens && p[p.len() - 1].1 + 1 == bottom {
+                if main.is_none() && opens && p[p.len() - 1].1 + 1 == bottom {
                     open.push((n, start, double, whole.len()));
                 }
                 at = inner;
@@ -192,7 +222,9 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
                     repair(&source)
                 }
             };
-            let alone = double && p[..start].iter().chain(&p[at..]).all(|c| matches!(c.0, ' ' | '⏺' | '●'));
+            let (first, last) = (p[start].1, p[end].1);
+            let mut around = p[..start].iter().filter(|c| c.1 == first).chain(p[at..].iter().filter(|c| c.1 == last));
+            let alone = double && around.all(|c| matches!(c.0, ' ' | '⏺' | '●'));
             whole.push(Formula { name, tex: tex.clone(), display: double });
             found.extend(place(tex, alone, &p[start..at], (0, 0)));
         }
@@ -202,7 +234,7 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
     if let Some((n, end, double)) = close {
         let p = &paragraphs[n];
         let inside = skeleton(&text(&p[..end]));
-        if let Some(f) = known.before(&whole).filter(|f| f.display == double && f.name.ends_with(&inside) && (double || !inside.is_empty())) {
+        if let Some(f) = known.before(&whole, |f| f.display == double && f.name.ends_with(&inside) && (double || !inside.is_empty())) {
             let seen = &p[..end + 1 + usize::from(double)];
             let hidden = if double { rows_of(f).saturating_sub(p[end].1 + 1 - p[0].1) } else { 1 };
             found.extend(place(f.tex.clone(), double, seen, (hidden, 0)));
@@ -214,7 +246,7 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
         let end = stop(start);
         let inside = skeleton(&text(&p[start + marks..end]));
         let fits = |f: &&Formula| f.display == double && f.name.starts_with(&inside) && (double || !inside.is_empty());
-        let Some(f) = known.after(&whole[..k]).filter(fits) else { continue };
+        let Some(f) = known.after(&whole[..k], fits) else { continue };
         // behind a label the formula may go on to its end
         let behind = (end..p.len()).find(|&k| !cuts(&p[k])).unwrap_or(p.len());
         let close = dollars(p, behind, double).filter(|&e| e < stop(behind) && f.name.ends_with(&skeleton(&text(&p[behind..e]))));
@@ -228,5 +260,6 @@ pub fn scan(screen: &Screen, known: &Known) -> Page {
         found.extend(place(f.tex.clone(), double, &seen, (0, if close.is_some() { 0 } else { rows })));
         break;
     }
-    Page { top, bottom, found, whole, new }
+    let dollars = rows.iter().any(|r| r.dollar);
+    Page { top, bottom, found, whole, new, dollars }
 }

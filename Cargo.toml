@@ -9,6 +9,7 @@ publish = false
 base64 = "0.23"
 fancy-regex = "0.22"
 libc = "0.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 ratex-layout = "0.1"
 ratex-parser = "0.1"
 ratex-render = { version = "0.1", features = ["embed-fonts"] }
@@ -21,3 +22,6 @@ vt100 = "0.18"
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+png = "0.18.1"
