@@ -200,6 +200,9 @@ impl View {
     /// Pictures for the formulas on the screen. A formula without one stays as it is.
     fn covers(&mut self, uploads: &mut String) -> Vec<Cover> {
         let page = scan(self.theirs.screen(), &self.known);
+        if page.new {
+            self.known.see(&page.whole);
+        }
         page.found.iter().filter_map(|f| if f.display { self.block(f, &page, uploads) } else { self.inline(f, uploads) }).collect()
     }
 

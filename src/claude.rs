@@ -10,6 +10,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, SystemTime};
 
 /// A formula in a conversation
+#[derive(Clone)]
 pub struct Formula {
     /// What the Markdown of Claude Code leaves of it, see `skeleton`
     pub name: String,
@@ -49,6 +50,9 @@ pub struct Known {
     list: Vec<Formula>,
     /// Where a formula is in the list, or None if it is an example in code
     places: HashMap<String, Option<usize>>,
+    /// The neighbors of the formulas on the screen that are in no log, for example while a reply is being written
+    previous: HashMap<String, Formula>,
+    next: HashMap<String, Formula>,
 }
 
 impl Known {
@@ -78,18 +82,31 @@ impl Known {
         new.iter().for_each(|text| self.add(text));
     }
 
-    /// The formula before these ones, which follow each other in a conversation.
-    pub fn before(&self, names: &[String]) -> Option<&Formula> {
-        let names = &names[..names.len().min(3)];
-        let k = self.list.windows(names.len().max(1)).rposition(|w| !names.is_empty() && w.iter().zip(names).all(|(f, n)| f.name == *n))?;
-        self.list.get(k.checked_sub(1)?)
+    /// Remember which formulas follow each other on the screen.
+    pub fn see(&mut self, page: &[Formula]) {
+        for pair in page.windows(2) {
+            self.next.insert(pair[0].name.clone(), pair[1].clone());
+            self.previous.insert(pair[1].name.clone(), pair[0].clone());
+        }
     }
 
-    /// The formula after these ones.
-    pub fn after(&self, names: &[String]) -> Option<&Formula> {
-        let names = &names[names.len().saturating_sub(3)..];
-        let k = self.list.windows(names.len().max(1)).rposition(|w| !names.is_empty() && w.iter().zip(names).all(|(f, n)| f.name == *n))?;
-        self.list.get(k + names.len())
+    /// Where these formulas follow each other in a conversation, the last time.
+    fn position(&self, page: &[Formula]) -> Option<usize> {
+        self.list.windows(page.len().max(1)).rposition(|w| w.iter().zip(page).all(|(a, b)| a.name == b.name))
+    }
+
+    /// The formula before those on the screen.
+    pub fn before(&self, page: &[Formula]) -> Option<&Formula> {
+        let first = page.first()?;
+        let log = self.position(&page[..page.len().min(3)]).and_then(|k| self.list.get(k.checked_sub(1)?));
+        log.or_else(|| self.previous.get(&first.name))
+    }
+
+    /// The formula after those on the screen.
+    pub fn after(&self, page: &[Formula]) -> Option<&Formula> {
+        let (last, some) = (page.last()?, &page[page.len().saturating_sub(3)..]);
+        let log = self.position(some).and_then(|k| self.list.get(k + some.len()));
+        log.or_else(|| self.next.get(&last.name))
     }
 }
 
