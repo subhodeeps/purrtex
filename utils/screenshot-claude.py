@@ -8,8 +8,9 @@
     utils/screenshot-claude.py compare CONVERSATION      Kitty on the left, Ghostty on the right
 
 The last four go to screenshots/claude-*.png in purrtex, and the combined one also to screenshot/latex.png.
-FILE is a JSON file with the content of the desktop picture: "picture" (where it goes), "folder" and "listing" (for the
-shell on the left), "image", "commands" (each with the seconds to wait after it) and "height" of the window they run in.
+FILE is a JSON file with the content of the desktop picture: "picture" (where it goes), "folder", "image" (the plot),
+"listing" (a command, whose output stands above the plot), "commands" (each with the seconds to wait after it) and
+"height" of the window they run in.
 CONVERSATION is the ID of a Claude Code conversation in this folder. All open apps are hidden during this time
 and come back at the end. Leave the keyboard and the mouse alone: if another window comes to the front, no
 picture is taken. The app that runs the script needs the permission for screen recording.
@@ -40,7 +41,7 @@ WALLPAPER = f'{REPO}/wallpaper/mandelbrot_set_7680x4320.png'
 KITTY = '/Applications/kitty.app/Contents/MacOS/kitty'
 PURRTEX = f'{HOME}/.local/bin/purrtex'
 PICTURES = f'{PURRTEX_REPO}/screenshots'
-GAP, TITLE = 10, 33  # points between the windows, and the height of a title bar
+GAP = 10  # points between the windows
 CELL = 6.5, 14.5  # points, for the font size 11 in Ghostty, which takes its window size in cells
 
 # The windows get these variables only, and none of the program that runs the script.
@@ -53,17 +54,18 @@ copies = []
 
 
 class Window:
-    """A Kitty window, placed and sized in points, title bar included."""
+    """A Kitty window, placed and sized in points."""
 
     def __init__(self, x, y, width, height, *command, title=None, folder=REPO):
         self.socket = f'{sockets}/{len(windows)}'
-        options = {'remember_window_size': 'no', 'initial_window_width': width, 'initial_window_height': height - TITLE,
-                   'font_size': 11, 'allow_remote_control': 'yes', 'inactive_text_alpha': 1, 'scrollbar': 'never'}
-        line = [KITTY, '--position', f'{x}x{y + TITLE}', '--listen-on', f'unix:{self.socket}', '-d', folder]
+        options = {'remember_window_size': 'no', 'initial_window_width': width, 'initial_window_height': height,
+                   'font_size': 11, 'allow_remote_control': 'yes', 'inactive_text_alpha': 1, 'scrollbar': 'never',
+                   'window_padding_width': '10 8'}  # the border takes 2 on each side, and a formula of Codex must not wrap
+        line = [KITTY, '--position', f'{x}x{y}', '--listen-on', f'unix:{self.socket}', '-d', folder]
         for name, value in options.items():
             line += ['-o', f'{name}={value}']
         if title:
-            line += ['--title', title]
+            line += ['--title', title, '-o', f'window_title_template={title}']
         self.process = subprocess.Popen(line + list(command), env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         windows.append(self)
         time.sleep(0.8)
@@ -93,15 +95,17 @@ class Ghostty(Window):
         self.socket = f'{sockets}/{len(windows)}'
         os.mkfifo(self.socket)
         script = self.socket + '.sh'
+        # Without a title bar Ghostty shows the title that this script of the dotfiles sends to its shader.
+        name = f'{shlex.quote(REPO)}/ghostty/title.zsh {shlex.quote(title)}\n' if title else ''
         with open(script, 'w') as file:
             inside = [sys.executable, os.path.abspath(__file__), 'type', self.socket, *(command or ('/bin/zsh', '-il'))]
-            file.write(f'#!/bin/zsh\ncd {shlex.quote(folder)}\nexec {shlex.join(inside)}\n')
+            file.write(f'#!/bin/zsh\ncd {shlex.quote(folder)}\n{name}exec {shlex.join(inside)}\n')
         os.chmod(script, 0o755)
         # Ghostty adds the padding twice to the size of a new window. The rest of the space goes into the padding.
         columns, right = divmod(width - 40, CELL[0])
-        rows, bottom = divmod(height - TITLE - 40, CELL[1])
+        rows, bottom = divmod(height - 80, CELL[1])
         options = {'font-size': 11, 'window-width': int(columns), 'window-height': int(rows),
-                   'window-padding-x': f'10,{10 + int(right / 2)}', 'window-padding-y': f'10,{10 + int(bottom / 2)}',
+                   'window-padding-x': f'10,{10 + int(right / 2)}', 'window-padding-y': f'30,{10 + int(bottom / 2)}',
                    'window-position-x': x - area[0], 'window-position-y': y - area[1],  # from the corner of the free area
                    'window-save-state': 'never', 'quit-after-last-window-closed': 'true',
                    'auto-update': 'off', 'scrollbar': 'never', 'title': title or 'zsh'}
@@ -163,19 +167,20 @@ def output(command):
 def desktop_picture(x, y, width, height, content):
     """Fastfetch and a listing, a plot, a program, and mactop with its load."""
     folder, image = os.path.expanduser(content['folder']), os.path.expanduser(content['image'])
-    w, h, upper = (width - 3 * GAP) // 2, content['height'], 647
+    w, h, upper = (width - 3 * GAP) // 2, content['height'], 480
     left, right = x + GAP, x + 2 * GAP + w
     Window(right, y + 2 * GAP + h, w, height - 3 * GAP - h, '/opt/homebrew/bin/mactop', title='mactop')
     program = Window(right, y + GAP, w, h, folder=folder)
     name = f'{os.path.basename(os.path.dirname(image))}/{os.path.basename(image)}'
-    plot = output(f'{os.path.dirname(KITTY)}/kitten icat --place 100x15@2x0 --scale-up {shlex.quote(image)}')
-    Window(left, y + 2 * GAP + upper, w, height - 3 * GAP - upper, *plot, title=f'kitten icat {name}')
-    shell = Window(left, y + GAP, w, upper, folder=folder)
+    # The first command removes fastfetch, so the listing stands above the plot.
+    rows = len(subprocess.run(content['listing'], shell=True, cwd=folder, env=ENV, capture_output=True).stdout.splitlines()) + 1
+    plot = output(f'{content["listing"]}; {os.path.dirname(KITTY)}/kitten icat --place 100x{27 - rows}@2x{rows} --scale-up {shlex.quote(image)}')
+    Window(left, y + 2 * GAP + upper, w, height - 3 * GAP - upper, *plot, title=f'{content["listing"]}; kitten icat {name}', folder=folder)
+    Window(left, y + GAP, w, upper, title='zsh', folder=folder)
     time.sleep(2)
     program.enter('clear', 0.4)
     for line, wait in content['commands']:
         program.enter(line, wait)
-    shell.enter(content['listing'])
     time.sleep(18)  # until mactop shows the load
 
 
