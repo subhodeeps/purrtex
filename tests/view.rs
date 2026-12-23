@@ -15,6 +15,7 @@ const TEXT: &[&str] = &[
     "\x1b[48;5;237mon a background $r_+ = 2M$ too\x1b[m",
     "a long line that the terminal wraps: aaaaaaaaaaaaaaaaaaa $E = mc^2$ bbbbbbbbbbbbbbbbbbbbbbbbbb and $\\Omega$ at its end",
     "│ $r_s$    │ $2GM/c^2$ │",
+    "a line that wraps in its formula: aaaaaaaaaaaaaa $\\sin\\alpha = \\frac{a}{b}$, bbbbbbbb, or in $\\beta = 1 - \\alpha$.",
     "$$a = b$$",
     "\r\n$$\r\nE = \\frac{p^2}{2m}\r\n$$\r\n",
     "\r\n$$\r\n\\begin{aligned} a &= b \\\\\r\n&= c \\\\\r\n&= d \\end{aligned}\r\n$$\r\n",
@@ -43,6 +44,22 @@ fn expected(text: &str) -> (Vec<String>, Vec<(usize, usize)>) {
     let (text, more) = remove(r"(?<!\w)\$(?=\S)[^$]+?(?<!\s)\$(?!\w)", &text);
     found.extend(more);
     (text.split(['\n', BREAK]).map(|row| row.replace(' ', "")).collect(), found)
+}
+
+/// The same with the lines of each formula put together, because the end of a word can move to another one of them
+fn joined(rows: &[String], formulas: &[(usize, usize)]) -> Vec<String> {
+    let mut first: Vec<usize> = (0..rows.len()).collect();
+    let mut formulas = formulas.to_vec();
+    formulas.sort();
+    for (from, to) in formulas {
+        let start = first[from];
+        first[from + 1..=to].fill(start);
+    }
+    let mut out = vec![String::new(); rows.len()];
+    for (row, k) in rows.iter().zip(first) {
+        out[k] += &row.replace(' ', "");
+    }
+    out
 }
 
 /// Whether a picture lies on these rows
@@ -77,6 +94,49 @@ fn formulas_become_pictures() {
     let same = |k: isize| Picture { row: 1 + k, col: 4, cols: block[0].cols, rows: 1 };
     assert_eq!(block, (0..5).map(same).collect::<Vec<_>>(), "one strip for each row");
     s.check_cursor();
+}
+
+#[test]
+fn the_end_of_a_word_goes_with_a_broken_formula() {
+    let drawn = |start: &str, end: &str| {
+        let mut s = Session::new(24, 50);
+        s.write(format!("{start} $\\sin\\alpha = b\r\n+ \\sqrt{{f(r)}}/r${end}\r\nnext\r\n"));
+        let (rows, pictures) = (s.rows(), s.pictures());
+        let behind = pictures[0].col + pictures[0].cols;
+        assert_eq!((pictures[0].row, rows[2].as_str()), (-1, "next"), "on the first line");
+        (rows[0].get(behind..).unwrap_or("").to_string(), rows[1].clone(), s)
+    };
+    for (end, first, second) in [
+        (". The edge", ".", "The edge"),
+        (" and more", "", "and more"),
+        ("as). The edge", "as).", "The edge"),
+        ("。漢字 more", "。漢字", "more"),
+        (".", ".", ""),
+        ("", "", ""),
+    ] {
+        let (a, b, _) = drawn("in this frame", end);
+        assert_eq!((a.as_str(), b.as_str()), (first, second), "behind it: {end:?}");
+    }
+    let (a, b, mut s) = drawn("in this frame", ", $y$ too");
+    assert_eq!((a.as_str(), b.trim_start(), s.pictures()[1].col), (",", "too", 0), "another formula follows");
+    let (a, b, _) = drawn("the first line has no space left", "-dimensional space");
+    assert_eq!((a.as_str(), b.as_str()), ("", "-dimensional space"));
+    let (_, _, s) = drawn("in this frame", "\x1b[1;31m!\x1b[m Red");
+    let screen = s.terminal.screen.screen();
+    let mark = (0..50).filter_map(|col| screen.cell(0, col)).find(|c| c.contents() == "!").unwrap();
+    assert_eq!((mark.fgcolor(), mark.bold()), (vt100::Color::Idx(1), true), "it keeps its color");
+}
+
+#[test]
+fn a_period_leaves_with_its_formula() {
+    let mut s = Session::new(6, 50);
+    let lines = ["in this frame $\\sin\\alpha = b", "+ \\sqrt{f(r)}/r$. The edge", "", "with $y$", "", "", "", ""].map(str::to_string);
+    s.view.known.extend(&[lines[..4].join("\n")]);
+    s.write("\x1b[?1049h");
+    s.write(frame(&lines, 0, 6));
+    assert_eq!(s.rows()[1], "The edge");
+    s.write(frame(&lines, 1, 6));
+    assert_eq!(s.rows()[0], "The edge", "below the edge of the screen");
 }
 
 #[test]
@@ -126,7 +186,11 @@ fn check_history(seed: u64) {
         let top = plain.len() as isize;
         for (k, row) in common::rows(s.plain.screen()).into_iter().enumerate().take(n) {
             text += &row;
-            text.push(if s.plain.screen().row_wrapped(k as u16) { BREAK } else { '\n' });
+            let (screen, k) = (s.plain.screen(), k as u16);
+            if screen.row_wrapped(k) && screen.cell(k, cols - 1).unwrap().contents() == " " {
+                text.push(' ');
+            }
+            text.push(if screen.row_wrapped(k) { BREAK } else { '\n' });
             plain.push(row);
         }
         shown.extend(s.terminal.rows(back).drain(..n));
@@ -136,9 +200,11 @@ fn check_history(seed: u64) {
         }
         back -= n;
     }
-    let (wanted, formulas) = expected(&text);
-    for (k, row) in shown.iter().enumerate() {
-        assert_eq!(row.replace(' ', ""), wanted[k], "seed {seed}, {rows}x{cols}, row {k} of {}: {}", plain.len(), plain[k]);
+    let (mut wanted, formulas) = expected(&text);
+    wanted.truncate(shown.len());
+    let wanted = joined(&wanted, &formulas);
+    for (k, row) in joined(&shown, &formulas).iter().enumerate() {
+        assert_eq!(*row, wanted[k], "seed {seed}, {rows}x{cols}, row {k} of {}: {}", plain.len(), plain[k]);
     }
     for f in formulas {
         assert!(is_drawn(&pictures, f), "seed {seed}, {rows}x{cols}, no picture in rows {f:?}: {}", plain[f.0]);

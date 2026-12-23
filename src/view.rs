@@ -36,6 +36,8 @@ struct Cover {
     spans: Vec<(Span, String)>,
     /// Cells to close behind it: row, first column, how many, up to which column the text moves
     gap: Option<(usize, usize, usize, usize)>,
+    /// The end of the word behind a broken formula, such as a period. It moves to the line of the picture.
+    tail: Option<(Span, String)>,
 }
 
 /// A character cell to which a picture, or one row of it, is tied, so that it moves with the text
@@ -168,18 +170,26 @@ impl Layer {
         let room = Room { display: true, rows, free: f.free };
         let (picture, cols) = self.picture(&f.tex, room, cells.cols.saturating_sub(col + 1), cells, out)?;
         let first = first as isize - f.hidden.0 as isize;
-        Some(Cover { picture, cols, row: first - 1, col, rows, block: true, clip: (page.top, page.bottom), first, spans: Vec::new(), gap: None })
+        Some(Cover { picture, cols, row: first - 1, col, rows, block: true, clip: (page.top, page.bottom), first, spans: Vec::new(), gap: None, tail: None })
     }
 
-    fn inline(&mut self, f: &Found, height: usize, cells: Cells, out: &mut String) -> Option<Cover> {
+    fn inline(&mut self, f: &Found, screen: &Screen, cells: Cells, out: &mut String) -> Option<Cover> {
         let (first, last) = (*f.spans.first()?, *f.spans.last()?);
         let room = Room { display: false, rows: 3, free: (true, true) };
         let close = |n: usize, at: usize| (n > 0).then_some((last.row, at, n, last.limit));
-        let cover = |picture, cols, at: Span, gap| {
-            Some(Cover { picture, cols, row: at.row as isize - 1, col: at.from, rows: 3, block: false, clip: (0, height), first: first.row as isize, spans: Vec::new(), gap })
+        let clip = (0, screen.size().0.get().into());
+        let cover = |picture, cols, at: Span, gap, tail| {
+            Some(Cover { picture, cols, row: at.row as isize - 1, col: at.from, rows: 3, block: false, clip, first: first.row as isize, spans: Vec::new(), gap, tail })
         };
+        // if the picture is on another line, the last one begins with the next word
+        let cell = |col: usize| screen.cell(last.row as u16, col as u16).filter(|_| col < last.limit);
+        let is_blank = |col: usize| cell(col).is_some_and(|c| matches!(c.contents(), "" | " ") && !c.is_wide_continuation());
+        let word = (last.to..last.limit).find(|&col| is_blank(col) || cell(col).is_some_and(|c| c.contents() == "$")).unwrap_or(last.limit);
+        let begin_at = |col: usize| close(col + usize::from(is_blank(col)) - last.from, last.from);
         if f.hidden.0 > 0 {
-            return cover(0, 0, first, close(last.to - last.from, last.from)); // the picture is on a line above the edge
+            // the picture is on a line above the edge, and so is a period
+            let is_sign = (last.to..word).filter_map(cell).all(|c| c.contents().chars().all(|c| c.is_ascii_punctuation()));
+            return cover(0, 0, first, begin_at(if is_sign { word } else { last.to }), None);
         }
         // it goes where its source begins, or on the last line if there is more space
         let more = f.spans.len() > 1 || f.hidden.1 > 0;
@@ -187,8 +197,16 @@ impl Layer {
         let end = if f.hidden.1 > 0 { 0 } else { last.to - last.from };
         let (space, at) = if begin >= end { (begin, first) } else { (end, last) };
         let (picture, cols) = self.picture(&f.tex, room, space, cells, out)?;
-        let gap = if at.row == last.row { close((last.to - last.from).saturating_sub(cols), last.from + cols) } else { close(last.to - last.from, last.from) };
-        cover(picture, cols, at, gap.filter(|_| f.hidden.1 == 0))
+        if f.hidden.1 > 0 {
+            return cover(picture, cols, at, None, None);
+        }
+        if at.row == last.row {
+            return cover(picture, cols, at, close((last.to - last.from).saturating_sub(cols), last.from + cols), None);
+        }
+        let to = if cols + word - last.to <= begin { word } else { last.to };
+        let text = screen.rows_formatted(last.to as u16, (to - last.to) as u16).nth(last.row).filter(|_| to > last.to);
+        let tail = text.map(|t| (Span { from: last.to, to, ..last }, t));
+        cover(picture, cols, at, begin_at(to), tail)
     }
 
     /// Delete what is neither on the screen nor in the history.
@@ -376,8 +394,11 @@ impl View {
         }
         let page = scan(screen, &self.known, (!alternate).then_some(done as usize));
         for f in &page.found {
-            let cover = if f.display { layer.block(f, &page, cells, out) } else { layer.inline(f, self.size.ws_row.into(), cells, out) };
-            covers.extend(cover.map(|c| Cover { spans: f.spans.iter().map(|s| (*s, source(screen, s))).collect(), ..c }));
+            let cover = if f.display { layer.block(f, &page, cells, out) } else { layer.inline(f, screen, cells, out) };
+            covers.extend(cover.map(|c| {
+                let spans = f.spans.iter().chain(c.tail.iter().map(|t| &t.0)).map(|s| (*s, source(screen, s))).collect();
+                Cover { spans, ..c }
+            }));
         }
         self.dollars = page.dollars;
         if page.new {
@@ -401,6 +422,9 @@ impl View {
             }
             if let Some((row, at, n, limit)) = c.gap {
                 edit += &format!("\x1b[{};{}H\x1b[{n}P\x1b[{};{}H\x1b[{n}@", row + 1, at + 1, row + 1, limit - n + 1);
+            }
+            if let Some((_, text)) = c.tail.as_ref().filter(|_| c.row >= -1) {
+                edit += &format!("\x1b[{};{}H\x1b[0m{text}", c.row + 2, c.col + c.cols + 1);
             }
             target.process(edit.as_bytes());
         }
