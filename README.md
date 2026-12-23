@@ -1,6 +1,6 @@
 # purrtex
 
-<p align="center"><img src="icon/icon.png" width="160" alt="The purrtex icon: a square root with the ears of a cat"></p>
+<img src="icon/icon.png" align="left" width="112" alt="The purrtex icon: a square root with the ears of a cat">
 
 `purrtex` draws LaTeX in the terminals [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org). It runs a program such as Claude Code and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
 
