@@ -3,7 +3,7 @@
 use crate::claude::Known;
 use crate::kitty;
 use crate::math::{fit, Fitted, Room};
-use crate::scan::{scan, Found, Page, Span};
+use crate::scan::{scan_program, Found, Page, Span};
 use crate::util::Cells;
 use libc::winsize;
 use std::collections::{HashMap, HashSet};
@@ -90,6 +90,7 @@ pub struct View {
     lost: bool,
     layers: [Layer; 2],
     pub known: Known,
+    pub(crate) codex: bool,
     size: winsize,
 }
 
@@ -273,7 +274,7 @@ impl View {
     pub fn new(size: winsize, cursor: (u16, u16)) -> Self {
         let mut theirs = parser(&size);
         theirs.process(format!("\x1b[{};{}H", cursor.0, cursor.1).as_bytes());
-        View { theirs, shown: None, held: Vec::new(), lines: 0, dollars: false, inside: false, lost: false, layers: Default::default(), known: Known::default(), size }
+        View { theirs, shown: None, held: Vec::new(), lines: 0, dollars: false, inside: false, lost: false, layers: Default::default(), known: Known::default(), codex: false, size }
     }
 
     fn is_alternate(&self) -> bool {
@@ -421,7 +422,7 @@ impl View {
                 covers.push(c);
             }
         }
-        let page = scan(screen, &self.known, (!alternate).then_some(done as usize));
+        let page = scan_program(screen, &self.known, (!alternate).then_some(done as usize), self.codex);
         for f in &page.found {
             let cover = if f.display { layer.block(f, &page, cells, out) } else { layer.inline(f, screen, cells, out) };
             covers.extend(cover.map(|c| {

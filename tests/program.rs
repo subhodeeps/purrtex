@@ -287,3 +287,38 @@ fn claude_code_gets_its_formulas_from_the_log() {
     assert_eq!(w.end(), 0);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn codex_draws_literal_display_equations_in_styled_text() {
+    let dir = folder("codex");
+    let program = dir.join("codex");
+    write(&program, r#"#!/bin/sh
+printf '\033[36m%s\033[0m\n' '  $$x=\frac{a}{b}$$' 'keep $$ and $HOME in code'
+printf '\n'
+"#).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut window = Window::open(Command::new(PURRTEX).arg(&program), 24, 80);
+    assert_eq!(window.end(), 0);
+    let rows = window.terminal.rows(0).join("\n");
+    assert!(!rows.contains(r"\frac"));
+    assert!(rows.contains("keep $$ and $HOME in code"));
+    assert!(!window.terminal.pictures(0).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn agy_draws_literal_display_equations_in_styled_text() {
+    let dir = folder("agy");
+    let program = dir.join("agy");
+    write(&program, r#"#!/bin/sh
+printf '  \033[94m%s\033[m\n' '$$r_{\mathrm{ph}} =' '\frac{3GM}{c^2}$$'
+printf '\n'
+"#).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut window = Window::open(Command::new(PURRTEX).arg(&program), 24, 80);
+    assert_eq!(window.end(), 0);
+    let rows = window.terminal.rows(0).join("\n");
+    assert!(!rows.contains(r"\frac"));
+    assert!(!window.terminal.pictures(0).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

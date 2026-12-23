@@ -8,6 +8,8 @@ const STOP: char = '\u{fffc}';
 /// A label of the program on top of the text, and how many formulas it can hide
 const LABEL: char = '\u{fffd}';
 const UNDER: usize = 4;
+/// A colored dollar from a Codex code span. Only a pair can delimit a display equation.
+const CODE_DOLLAR: char = '\u{fffb}';
 
 /// Cells of one row that belong to a formula. The text behind them, up to `limit`, moves up to a shorter picture.
 #[derive(Clone, Copy)]
@@ -54,7 +56,7 @@ struct Row {
 }
 
 impl Row {
-    fn read(screen: &Screen, row: usize, cols: usize) -> Row {
+    fn read(screen: &Screen, row: usize, cols: usize, codex: bool) -> Row {
         let color = screen.cell(row as u16, 0).map_or(Color::Default, |c| c.bgcolor());
         let (mut text, mut stops, mut dollar) = (Vec::with_capacity(cols), Vec::new(), false);
         for col in 0..cols {
@@ -68,7 +70,7 @@ impl Row {
                 stops.push(col);
                 c = if c == '│' { STOP } else { LABEL };
             } else if c == '$' && color == Color::Default && cell.fgcolor() != Color::Default {
-                c = STOP; // code has a color of its own
+                c = if codex { CODE_DOLLAR } else { STOP };
             } else if c == '▎' {
                 c = ' ';
             }
@@ -76,6 +78,21 @@ impl Row {
         }
         let end = text.iter().rposition(|t| t.0 != ' ' && t.0 != LABEL).map_or(0, |k| k + 1);
         text.truncate(end);
+        // A standalone display equation can survive Codex's text renderer inside
+        // a Markdown code span. Its opening and closing may be on different rows.
+        if codex && dollar {
+            let start = text.iter().position(|t| !matches!(t.0, ' ' | '•')).unwrap_or(end);
+            for at in [start, end.saturating_sub(2)] {
+                if let Some(pair) = text.get_mut(at..at + 2) {
+                    if pair.iter().all(|t| t.0 == CODE_DOLLAR) {
+                        pair.iter_mut().for_each(|t| t.0 = '$');
+                    }
+                }
+            }
+            for (c, _) in &mut text {
+                if *c == CODE_DOLLAR { *c = STOP; }
+            }
+        }
         let table = text.iter().filter(|t| t.0 == STOP && stops.contains(&t.1)).count() > 1;
         Row { text, stops, color, table, dollar }
     }
@@ -130,6 +147,10 @@ fn is_math(tex: &str) -> bool {
 
 /// The formulas on a screen. On the main screen, whose lines move into the history, the first `main` rows are done.
 pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
+    scan_program(screen, known, main, false)
+}
+
+pub(crate) fn scan_program(screen: &Screen, known: &Known, main: Option<usize>, codex: bool) -> Page {
     let (height, width) = screen.size();
     let (height, width) = (height.get() as usize, width.get() as usize);
     if main.is_some() {
@@ -145,7 +166,7 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
             return Page { top: 0, bottom: height, found: Vec::new(), whole: Vec::new(), new: false, dollars };
         }
     }
-    let rows: Vec<Row> = (0..height).map(|row| Row::read(screen, row, width)).collect();
+    let rows: Vec<Row> = (0..height).map(|row| Row::read(screen, row, width, codex)).collect();
     // Claude Code: a header line above, and an empty line and the input between two rules below
     let box_top = (0..height).rev().filter(|&r| rows[r].is_rule()).nth(1);
     let bottom = box_top.map_or(height, |r| if r > 0 && rows[r - 1].text.is_empty() { r - 1 } else { r });
@@ -258,7 +279,7 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
             };
             let (first, last) = (p[start].1, p[end].1);
             let mut around = p[..start].iter().filter(|c| c.1 == first).chain(p[at..].iter().filter(|c| c.1 == last));
-            let alone = double && around.all(|c| matches!(c.0, ' ' | '⏺' | '●'));
+            let alone = double && around.all(|c| matches!(c.0, ' ' | '⏺' | '●' | '•'));
             whole.push(Formula { name, tex: tex.clone(), display: double });
             starts.push((n, start));
             found.extend(place(tex, alone, &p[start..at], (0, 0)));

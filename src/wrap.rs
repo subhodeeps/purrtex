@@ -144,6 +144,8 @@ pub fn wrap(command: &[String]) -> c_int {
     }
     let mut view = View::new(size, cursor.unwrap_or((size.ws_row, 1)));
 
+    view.codex = matches!(command[0].rsplit('/').next(), Some("codex" | "agy"));
+
     let (mut master, mut status, mut pipe) = (0, 0, [-1; 2]);
     // SAFETY: plain C calls with pointers to live values. No other thread runs yet.
     let child = unsafe {
