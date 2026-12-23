@@ -2,7 +2,7 @@
 
 mod common;
 use common::Random;
-use purrtex::math::{fit, Room};
+use purrtex::math::{fit, Fitted, Room};
 use purrtex::util::Cells;
 
 const CELLS: Cells = Cells { cols: 120, cw: 17, ch: 36 };
@@ -18,13 +18,18 @@ fn png_size(png: &[u8]) -> (usize, usize) {
     (number(16), number(20))
 }
 
-/// How much of each row of cells has ink, from the PNG
-fn ink(png: &[u8]) -> Vec<bool> {
+/// Which rows of pixels have ink, from the PNG
+fn pixels(png: &[u8]) -> Vec<bool> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
     let mut data = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut data).unwrap();
-    let row = info.line_size * CELLS.ch;
-    data[..info.buffer_size()].chunks(row).map(|r| r.chunks(4).any(|p| p[3] > 40)).collect()
+    data[..info.buffer_size()].chunks(info.line_size).map(|r| r.chunks(4).any(|p| p[3] > 40)).collect()
+}
+
+/// Which rows of the room have ink
+fn ink(f: &Fitted, rows: usize) -> Vec<bool> {
+    let drawn: Vec<bool> = pixels(&f.png).chunks(CELLS.ch).map(|r| r.contains(&true)).collect();
+    (0..rows).map(|row| row.checked_sub(f.top).and_then(|k| drawn.get(k)).is_some_and(|&d| d)).collect()
 }
 
 const FORMULAS: &[&str] = &[
@@ -53,19 +58,23 @@ const FORMULAS: &[&str] = &[
 fn formulas_fill_their_cells_exactly() {
     for tex in FORMULAS {
         for room in [block(3), block(8), LINE] {
-            let Some((png, cols)) = fit(tex, room, 110, CELLS) else {
+            let Some(f) = fit(tex, room, 110, CELLS) else {
                 assert!(room == LINE || tex.contains("\\\\"), "not typeset: {tex}");
                 continue;
             };
-            assert_eq!(png_size(&png), (cols * CELLS.cw, room.rows * CELLS.ch), "{tex}");
-            assert!(ink(&png).contains(&true), "empty: {tex}");
+            assert_eq!(png_size(&f.png), (f.cols * CELLS.cw, f.rows * CELLS.ch), "{tex}");
+            assert!(f.top + f.rows <= room.rows, "{tex}");
+            let drawn = pixels(&f.png);
+            assert!(drawn.contains(&true), "empty: {tex}");
+            assert!(f.top == 0 || !drawn[0], "cut off at the top: {tex}");
+            assert!(f.top + f.rows == room.rows || !drawn[drawn.len() - 1], "cut off at the bottom: {tex}");
         }
     }
 }
 
 #[test]
 fn a_block_is_as_large_as_the_text_when_it_can() {
-    let width = |rows, cols| fit(FORMULAS[1], block(rows), cols, CELLS).map(|(_, cols)| cols);
+    let width = |rows, cols| fit(FORMULAS[1], block(rows), cols, CELLS).map(|f| f.cols);
     assert!(width(3, 110) < width(5, 110), "a fraction needs more than one line");
     assert_eq!(width(5, 110), width(9, 110), "more rows do not make it larger");
     assert!(width(9, 30).unwrap() <= 30);
@@ -75,15 +84,16 @@ fn a_block_is_as_large_as_the_text_when_it_can() {
 #[test]
 fn rows_that_are_not_free_stay_empty() {
     let tall = r"\frac{\frac{a}{b}}{\frac{c}{d}}";
-    let (png, _) = fit(tall, Room { display: true, rows: 5, free: (false, false) }, 110, CELLS).unwrap();
-    assert_eq!(ink(&png), [false, true, true, true, false]);
+    let f = fit(tall, Room { display: true, rows: 5, free: (false, false) }, 110, CELLS).unwrap();
+    assert_eq!(ink(&f, 5), [false, true, true, true, false]);
 }
 
 #[test]
 fn a_line_stays_in_its_row() {
     // only accents, indices and fractions reach a little into the next rows
-    let (png, _) = fit("x + a", LINE, 110, CELLS).unwrap();
-    assert_eq!(ink(&png), [false, true, false]);
+    let f = fit("x + a", LINE, 110, CELLS).unwrap();
+    assert_eq!((f.top, f.rows), (1, 1), "a picture of one row");
+    assert_eq!(ink(&f, 3), [false, true, false]);
     assert_eq!(fit(r"\dfrac{a}{b}", LINE, 110, CELLS), fit(r"\frac{a}{b}", LINE, 110, CELLS), "no large fractions in a line");
 }
 
@@ -110,8 +120,8 @@ fn random_input_does_no_harm() {
     let mut random = Random(1);
     for _ in 0..3000 {
         let tex: String = (0..1 + random.below(14)).map(|_| parts[random.below(parts.len())]).collect();
-        if let Some((png, cols)) = fit(&tex, block(3), 40, CELLS) {
-            assert_eq!(png_size(&png), (cols * CELLS.cw, 3 * CELLS.ch), "{tex}");
+        if let Some(f) = fit(&tex, block(3), 40, CELLS) {
+            assert_eq!(png_size(&f.png), (f.cols * CELLS.cw, f.rows * CELLS.ch), "{tex}");
         }
     }
 }

@@ -125,13 +125,23 @@ pub struct Room {
     pub free: (bool, bool),
 }
 
-/// Typeset a formula for a room of at most `cols` columns, smaller if it has to be: a PNG and its columns. None if it would be too small to read.
-pub fn fit(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<(Vec<u8>, usize)> {
+/// A formula drawn for a room, without the rows of the room that stay empty
+#[derive(Debug, PartialEq)]
+pub struct Fitted {
+    pub png: Vec<u8>,
+    pub cols: usize,
+    /// The first row of the room that it covers, and how many
+    pub top: usize,
+    pub rows: usize,
+}
+
+/// Typeset a formula for a room of at most `cols` columns, smaller if it has to be. None if it would be too small to read.
+pub fn fit(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<Fitted> {
     // a fault in the typesetter must not end the program around it
     std::panic::catch_unwind(|| fit_or_panic(tex, room, cols, screen)).ok().flatten()
 }
 
-fn fit_or_panic(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<(Vec<u8>, usize)> {
+fn fit_or_panic(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<Fitted> {
     let small = (!room.display).then(|| tex.replace("\\dfrac", "\\frac").replace("\\displaystyle", ""));
     let list = arrange(small.as_deref().unwrap_or(tex), room.display)?;
     let (cw, ch, em) = (screen.cw as f64, screen.ch as f64, em(screen.ch));
@@ -146,5 +156,10 @@ fn fit_or_panic(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<(Ve
     let (h, d) = (list.height * em, list.depth * em);
     let line = if room.display { (top + bottom + h - d) / 2.0 } else { ((1.0 + FONT_ASCENT / FONT_LINE) * ch).min(bottom - d).max(top + h) };
     let cols = count((list.width * em + 2.0) / cw).clamp(1, cols);
-    Some((draw(list, em, 1.0, line, cols, room.rows, screen)?, cols))
+    // the terminal keeps four bytes for each pixel, also for empty ones. A stroke can reach a little out of its box.
+    let slack = 1.0 + 0.05 * em;
+    let first = ((line - h - slack) / ch).floor().max(0.0) as usize;
+    let end = count((line + d + slack) / ch).clamp(first + 1, room.rows);
+    let png = draw(list, em, 1.0, line - first as f64 * ch, cols, end - first, screen)?;
+    Some(Fitted { png, cols, top: first, rows: end - first })
 }

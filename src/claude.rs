@@ -117,19 +117,22 @@ impl Known {
     }
 }
 
-/// The logs of the conversations in this folder, oldest first.
-fn conversations(here: &Path) -> Vec<PathBuf> {
+/// The logs of the conversations in this folder with their sizes, oldest first.
+fn conversations(here: &Path) -> Vec<(PathBuf, u64)> {
     let name: String = here.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let folder = Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude/projects").join(name);
-    let mut logs: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(folder)
+    let mut logs: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|e| e == "jsonl"))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .filter_map(|entry| {
+            let about = entry.metadata().ok()?;
+            Some((about.modified().ok()?, entry.path(), about.len()))
+        })
         .collect();
     logs.sort();
-    logs.into_iter().map(|(_, path)| path).collect()
+    logs.into_iter().map(|(_, path, size)| (path, size)).collect()
 }
 
 /// One line of a log: whether the user wrote it, and its texts. Other lines, such as tool calls, give None.
@@ -173,8 +176,12 @@ pub fn watch(wake: impl Fn() + Send + 'static) -> Receiver<Vec<String>> {
         let mut read: HashMap<PathBuf, u64> = HashMap::new();
         loop {
             let mut texts = Vec::new();
-            for log in conversations(&here) {
-                news(&log, read.entry(log.clone()).or_default(), |line| {
+            for (log, size) in conversations(&here) {
+                let at = read.entry(log.clone()).or_default();
+                if size <= *at {
+                    continue; // nothing new, so do not open it
+                }
+                news(&log, at, |line| {
                     if line.contains('$') && (line.contains("\"text\"") || line.contains("\"user\"")) {
                         texts.extend(message(line).into_iter().flat_map(|(_, texts)| texts).filter(|t| t.contains('$')));
                     }
@@ -199,7 +206,7 @@ fn here() -> PathBuf {
 /// The last reply in this folder (back = 1), or an earlier one.
 pub fn reply(back: usize) -> String {
     let here = here();
-    let Some(log) = conversations(&here).pop() else { quit(&format!("purrtex: no Claude Code conversation in {}", here.display())) };
+    let Some((log, _)) = conversations(&here).pop() else { quit(&format!("purrtex: no Claude Code conversation in {}", here.display())) };
     let mut turns = vec![Vec::new()];
     news(&log, &mut 0, |line| match message(line) {
         Some((true, _)) => turns.push(Vec::new()),

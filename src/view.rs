@@ -2,11 +2,11 @@
 
 use crate::claude::Known;
 use crate::kitty;
-use crate::math::{fit, Room};
+use crate::math::{fit, Fitted, Room};
 use crate::scan::{scan, Found, Page, Span};
 use crate::util::Cells;
 use libc::winsize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU16;
 use vt100::{Color, Parser, Screen};
 
@@ -15,6 +15,7 @@ const END: &[u8] = b"\x1b[?2026l";
 const LEAVE: &[u8] = b"\x1b[?1049l"; // the alternate screen
 const INDENT: usize = 4; // of a displayed formula
 const MANY: usize = 200; // pictures and free anchors to keep
+const MEMORY: usize = 16 << 20; // bytes that the pictures of the alternate screen may take before unused ones are deleted
 const HISTORY: usize = 5000; // anchors in the history to remember
 
 /// A picture on the screen
@@ -27,6 +28,8 @@ struct Cover {
     row: isize,
     col: usize,
     rows: usize,
+    /// The first of its rows with a part of the picture, and how many
+    ink: (usize, usize),
     /// Each row of a displayed formula has an anchor of its own. An inline formula has one, in its second row.
     block: bool,
     /// The rows of the screen on which it may show
@@ -56,6 +59,9 @@ struct Sheet {
     number: u32,
     png: Vec<u8>,
     cols: usize,
+    ink: (usize, usize),
+    /// The memory it takes in the terminal
+    bytes: usize,
 }
 
 /// The pictures of the main or of the alternate screen
@@ -139,6 +145,7 @@ impl Cover {
         }
         let mut c = self.clone();
         (c.row, c.first) = (c.row - n as isize, c.first - n as isize);
+        c.clip.0 = c.clip.0.saturating_sub(n);
         c.spans.retain(|s| s.0.row >= n);
         c.spans.iter_mut().for_each(|s| s.0.row -= n);
         c.gap = c.gap.filter(|g| g.0 >= n).map(|g| (g.0 - n, g.1, g.2, g.3));
@@ -147,18 +154,21 @@ impl Cover {
 }
 
 impl Layer {
-    /// The number of the picture of a formula and its width in cells; typeset and sent at its first use.
-    fn picture(&mut self, tex: &str, room: Room, cols: usize, cells: Cells, out: &mut String) -> Option<(u32, usize)> {
+    /// The number of the picture of a formula, its width in cells and its rows; typeset and sent at its first use.
+    fn picture(&mut self, tex: &str, room: Room, cols: usize, cells: Cells, out: &mut String) -> Option<(u32, usize, (usize, usize))> {
         // the same picture serves wherever it fits
         for key in [(tex.to_string(), room, cells.cols), (tex.to_string(), room, cols)] {
-            let entry = self.sheets.entry(key).or_insert_with_key(|k| fit(&k.0, room, k.2, cells).map(|(png, cols)| Sheet { number: 0, png, cols }));
+            let entry = self.sheets.entry(key).or_insert_with_key(|k| {
+                let Fitted { png, cols, top, rows } = fit(&k.0, room, k.2, cells)?;
+                Some(Sheet { number: 0, png, cols, ink: (top, rows), bytes: 4 * cols * cells.cw * rows * cells.ch })
+            });
             let Some(sheet) = entry.as_mut().filter(|s| s.cols <= cols) else { continue };
             if sheet.number == 0 {
                 let (number, data) = kitty::upload(&std::mem::take(&mut sheet.png), true);
                 sheet.number = number;
                 *out += &data;
             }
-            return Some((sheet.number, sheet.cols));
+            return Some((sheet.number, sheet.cols, sheet.ink));
         }
         None
     }
@@ -168,9 +178,9 @@ impl Layer {
         let rows = f.hidden.0 + (last + 1 - first) + f.hidden.1 + 2;
         let col = f.spans.iter().map(|s| s.from).min()? + INDENT;
         let room = Room { display: true, rows, free: f.free };
-        let (picture, cols) = self.picture(&f.tex, room, cells.cols.saturating_sub(col + 1), cells, out)?;
+        let (picture, cols, ink) = self.picture(&f.tex, room, cells.cols.saturating_sub(col + 1), cells, out)?;
         let first = first as isize - f.hidden.0 as isize;
-        Some(Cover { picture, cols, row: first - 1, col, rows, block: true, clip: (page.top, page.bottom), first, spans: Vec::new(), gap: None, tail: None })
+        Some(Cover { picture, cols, row: first - 1, col, rows, ink, block: true, clip: (page.top, page.bottom), first, spans: Vec::new(), gap: None, tail: None })
     }
 
     fn inline(&mut self, f: &Found, screen: &Screen, cells: Cells, out: &mut String) -> Option<Cover> {
@@ -178,8 +188,8 @@ impl Layer {
         let room = Room { display: false, rows: 3, free: (true, true) };
         let close = |n: usize, at: usize| (n > 0).then_some((last.row, at, n, last.limit));
         let clip = (0, screen.size().0.get().into());
-        let cover = |picture, cols, at: Span, gap, tail| {
-            Some(Cover { picture, cols, row: at.row as isize - 1, col: at.from, rows: 3, block: false, clip, first: first.row as isize, spans: Vec::new(), gap, tail })
+        let cover = |picture, cols, ink, at: Span, gap, tail| {
+            Some(Cover { picture, cols, row: at.row as isize - 1, col: at.from, rows: 3, ink, block: false, clip, first: first.row as isize, spans: Vec::new(), gap, tail })
         };
         // if the picture is on another line, the last one begins with the next word
         let cell = |col: usize| screen.cell(last.row as u16, col as u16).filter(|_| col < last.limit);
@@ -189,7 +199,7 @@ impl Layer {
         if f.hidden.0 > 0 {
             // the picture is on a line above the edge, and so is a period
             let is_sign = (last.to..word).filter_map(cell).all(|c| c.contents().chars().all(|c| c.is_ascii_punctuation()));
-            return cover(0, 0, first, begin_at(if is_sign { word } else { last.to }), None);
+            return cover(0, 0, (0, 0), first, begin_at(if is_sign { word } else { last.to }), None);
         }
         // it goes where its source begins, or on the last line if there is more space
         let more = f.spans.len() > 1 || f.hidden.1 > 0;
@@ -199,24 +209,39 @@ impl Layer {
         // a formula that has to shrink leaves space for a period
         let sign = if at.row < last.row && f.hidden.1 == 0 { word - last.to } else { 0 };
         let smaller = if (1..=3).contains(&sign) { self.picture(&f.tex, room, space.saturating_sub(sign), cells, out) } else { None };
-        let (picture, cols) = smaller.or_else(|| self.picture(&f.tex, room, space, cells, out))?;
+        let (picture, cols, ink) = smaller.or_else(|| self.picture(&f.tex, room, space, cells, out))?;
         if f.hidden.1 > 0 {
-            return cover(picture, cols, at, None, None);
+            return cover(picture, cols, ink, at, None, None);
         }
         if at.row == last.row {
-            return cover(picture, cols, at, close((last.to - last.from).saturating_sub(cols), last.from + cols), None);
+            return cover(picture, cols, ink, at, close((last.to - last.from).saturating_sub(cols), last.from + cols), None);
         }
         let to = if cols + word - last.to <= begin { word } else { last.to };
         let text = screen.rows_formatted(last.to as u16, (to - last.to) as u16).nth(last.row).filter(|_| to > last.to);
         let tail = text.map(|t| (Span { from: last.to, to, ..last }, t));
-        cover(picture, cols, at, begin_at(to), tail)
+        cover(picture, cols, ink, at, begin_at(to), tail)
+    }
+
+    fn bytes(&self) -> usize {
+        self.sheets.values().flatten().map(|s| s.bytes).sum()
+    }
+
+    /// Delete the n oldest anchors of the history, and the pictures that no other anchor uses.
+    fn lose(&mut self, n: usize) -> String {
+        let lost: Vec<Anchor> = self.gone.drain(..n).collect();
+        let used: HashSet<u32> = self.gone.iter().chain(&self.anchors).chain(&self.free).map(|a| a.picture).collect();
+        let unused: HashSet<u32> = lost.iter().map(|a| a.picture).filter(|p| !used.contains(p)).collect();
+        self.sheets.retain(|_, sheet| !sheet.as_ref().is_some_and(|s| unused.contains(&s.number)));
+        lost.iter().map(|a| a.number).chain(unused).map(kitty::forget).collect()
     }
 
     /// Delete what is neither on the screen nor in the history.
     fn forget(&mut self) -> String {
         let mut out: String = self.free.drain(..).map(|a| kitty::forget(a.number)).collect();
         if !self.gone.is_empty() {
-            self.sheets.clear(); // to send them again, because Kitty drops the oldest pictures at some point
+            // send the others again when they come back, because Kitty drops the oldest pictures at some point
+            let used: HashSet<u32> = self.anchors.iter().map(|a| a.picture).collect();
+            self.sheets.retain(|_, sheet| sheet.as_ref().is_some_and(|s| used.contains(&s.number)));
             return out;
         }
         let anchors = &self.anchors;
@@ -361,9 +386,10 @@ impl View {
         target.process(cursor.as_bytes()); // the program goes on from there, on both screens
         draw += &cursor;
         self.shown = (!covers.is_empty()).then_some(target);
-        let layer = &mut self.layers[usize::from(self.is_alternate())];
+        let alternate = self.is_alternate();
+        let layer = &mut self.layers[usize::from(alternate)];
         layer.covers = covers;
-        if layer.free.len().max(layer.sheets.len()) > MANY {
+        if layer.free.len().max(layer.sheets.len()) > MANY || alternate && layer.bytes() > MEMORY {
             draw += &layer.forget();
         }
         // the drawing belongs to the frame of the program, or is a frame of its own
@@ -446,7 +472,7 @@ impl View {
         for c in covers.iter().filter(|c| c.picture > 0) {
             // what was closed before it on its line has moved it
             let closed = |row: usize| covers.iter().filter_map(|o| o.gap).filter(|g| g.0 == row && g.1 <= c.col && c.col < g.3).map(|g| g.2).sum::<usize>();
-            for part in if c.block { 0..c.rows } else { 1..2 } {
+            for part in if c.block { c.ink.0..c.ink.0 + c.ink.1 } else { 1..2 } {
                 let Some(row) = usize::try_from(c.row + part as isize).ok().filter(|r| (c.clip.0..c.clip.1).contains(r)) else { continue };
                 let col = if c.block { c.col } else { c.col - closed(row) };
                 if !target.screen().cell(row as u16, col as u16).is_some_and(|cell| matches!(cell.contents(), "" | " ")) {
@@ -464,9 +490,9 @@ impl View {
                     // above or below the colored background of a cell; the text is always on top
                     let z = if color(row, col) == Color::Default { i32::MIN / 2 - 1 } else { -1 };
                     a.place = if c.block {
-                        format!("x=0,y={},w={},h={},c={},r=1,z={z}", part * cells.ch, c.cols * cells.cw, cells.ch, c.cols)
+                        format!("x=0,y={},w={},h={},c={},r=1,z={z}", (part - c.ink.0) * cells.ch, c.cols * cells.cw, cells.ch, c.cols)
                     } else {
-                        format!("V=-1,c={},r={},z={z}", c.cols, c.rows)
+                        format!("V={},c={},r={},z={z}", c.ink.0 as isize - 1, c.cols, c.ink.1)
                     };
                     *out += &kitty::tie(c.picture, a.number, &a.place);
                 }
@@ -475,7 +501,9 @@ impl View {
             }
         }
         layer.free.append(&mut old);
-        layer.gone.drain(..layer.gone.len().saturating_sub(HISTORY));
+        if layer.gone.len() > HISTORY + MANY {
+            *out += &layer.lose(layer.gone.len() - HISTORY);
+        }
         target
     }
 }

@@ -24,6 +24,8 @@ pub struct Picture {
     pub col: usize,
     pub cols: usize,
     pub rows: usize,
+    /// The row of its anchor, which is in the line of an inline formula
+    pub line: isize,
 }
 
 pub struct Terminal {
@@ -86,7 +88,7 @@ impl Terminal {
                 let anchor = number("P").unwrap() as u32;
                 assert!(self.images[k].contains(&id) && self.images[k].contains(&anchor), "placed before it was sent");
                 let count = |key| number(key).unwrap() as usize;
-                self.ties[k].insert(anchor, Picture { row: number("V").unwrap_or(0) as isize, col: 0, cols: count("c"), rows: count("r") });
+                self.ties[k].insert(anchor, Picture { row: number("V").unwrap_or(0) as isize, col: 0, cols: count("c"), rows: count("r"), line: 0 });
             }
             Some("d") => {
                 assert_eq!(get("d").as_deref(), Some("I"));
@@ -119,7 +121,7 @@ impl Terminal {
             let vt100::Color::Rgb(r, g, b) = cell.fgcolor() else { panic!("an anchor without a number") };
             let tie = self.ties[self.layer()].get(&(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)));
             let tie = tie.unwrap_or_else(|| panic!("an anchor without a picture at {row}, {col}"));
-            found.push(Picture { row: row as isize + tie.row, col: col.into(), ..*tie });
+            found.push(Picture { row: row as isize + tie.row, col: col.into(), line: row as isize, ..*tie });
         }
         self.screen.screen_mut().set_scrollback(0);
         found

@@ -64,8 +64,7 @@ fn joined(rows: &[String], formulas: &[(usize, usize)]) -> Vec<String> {
 
 /// Whether a picture lies on these rows
 fn is_drawn(pictures: &[Picture], (first, last): (usize, usize)) -> bool {
-    let row = |p: &Picture| p.row + isize::from(p.rows == 3); // the line of an inline formula is its second row
-    pictures.iter().any(|p| (first as isize..=last as isize).contains(&row(p)))
+    pictures.iter().any(|p| (first as isize..=last as isize).contains(&p.line))
 }
 
 fn document(random: &mut Random, lines: usize) -> String {
@@ -88,11 +87,11 @@ fn formulas_become_pictures() {
     s.write("the mass $M$ is\r\n\r\n$$\r\nE = \\frac{p^2}{2m}\r\n$$\r\n\r\nend\r\n");
     let pictures = s.pictures();
     let inline = pictures[0];
-    assert_eq!((inline.row, inline.col, inline.rows), (-1, 9, 3), "over its line and a part of the next ones");
+    assert_eq!((inline.row, inline.col, inline.rows), (0, 9, 1), "only its line, because it does not reach into the next ones");
     assert_eq!(s.rows()[0], format!("the mass {} is", " ".repeat(inline.cols)), "the text follows the picture");
     let block = &pictures[1..];
-    let same = |k: isize| Picture { row: 1 + k, col: 4, cols: block[0].cols, rows: 1 };
-    assert_eq!(block, (0..5).map(same).collect::<Vec<_>>(), "one strip for each row");
+    let same = |k: isize| Picture { row: 2 + k, col: 4, cols: block[0].cols, rows: 1, line: 2 + k };
+    assert_eq!(block, (0..3).map(same).collect::<Vec<_>>(), "one strip for each row that has a part of it");
     s.check_cursor();
 }
 
@@ -228,7 +227,7 @@ fn check_history(seed: u64) {
             plain.push(row);
         }
         shown.extend(s.terminal.rows(back).drain(..n));
-        pictures.extend(s.terminal.pictures(back).iter().map(|p| Picture { row: p.row + top, ..*p }));
+        pictures.extend(s.terminal.pictures(back).iter().map(|p| Picture { row: p.row + top, line: p.line + top, ..*p }));
         if back == 0 {
             break;
         }
@@ -325,6 +324,48 @@ fn the_history_survives_a_cleared_screen() {
 }
 
 #[test]
+fn a_displayed_formula_keeps_all_its_rows() {
+    let line = |k| match k % 5 {
+        0 => format!("\r\n$$\r\n\\int_0^{{{k}}} \\frac{{x^2}}{{1 + x^2}}\\,dx\r\n$$\r\n\r\n"),
+        _ => format!("{k:2} the mass $M_{{{k}}}$ and the horizon $r_+ = 2GM/c^2$\r\n"),
+    };
+    let text: String = (1..=40).map(line).collect::<String>() + "end\r\n";
+    for (cols, rows, piece) in (40..72).flat_map(|c| [20, 30, 36].map(|r| (c, r, 64))).chain((40..72).map(|c| (c, 36, 1000))) {
+        let mut s = Session::new(rows, cols);
+        text.as_bytes().chunks(piece).for_each(|p| s.write(p));
+        s.plain.screen_mut().set_scrollback(usize::MAX);
+        let depth = s.plain.screen().scrollback();
+        let mut lines = std::collections::BTreeSet::new();
+        for back in (0..=depth).rev() {
+            lines.extend(s.terminal.pictures(back).iter().filter(|p| p.col == 4).map(|p| p.line - back as isize));
+        }
+        let lines: Vec<isize> = lines.into_iter().collect();
+        assert!(lines.len() == 8 * 3 && lines.chunks(3).all(|l| l[2] - l[0] == 2), "{rows}x{cols}, {piece} bytes at a time: {lines:?}");
+    }
+}
+
+#[test]
+fn a_long_history_loses_its_oldest_pictures() {
+    let mut s = Session::new(24, 80);
+    for k in 0..9000 {
+        s.write(format!("the mass $M_{{{k}}}$ is\r\n"));
+    }
+    let images = s.terminal.images(false); // a picture and an anchor for each formula
+    assert!((10_000..10_600).contains(&images), "{images} images");
+    assert_eq!(s.terminal.pictures(4900).len(), 24, "the later ones stay");
+}
+
+#[test]
+fn a_formula_used_again_outlives_its_first_place() {
+    let mut s = Session::new(24, 80);
+    for k in 0..6000 {
+        s.write(format!("the mass $M_{{{}}}$ is\r\n", k % 7));
+    }
+    assert!(s.terminal.images(false) < 5400);
+    assert_eq!((s.terminal.pictures(4900).len(), s.pictures().len()), (24, 23));
+}
+
+#[test]
 fn the_window_changes() {
     let mut s = Session::new(30, 100);
     s.write("\x1b[?1049h\x1b[?25l\x1b[H$x$ and");
@@ -339,7 +380,7 @@ fn the_window_changes() {
     s.view.found((7, 1));
     s.terminal.write(b"\x1b[7;1H");
     s.write("$z$\r\nend");
-    assert_eq!(s.pictures(), [Picture { row: 5, col: 0, cols: s.pictures()[0].cols, rows: 3 }]);
+    assert_eq!(s.pictures(), [Picture { row: 6, col: 0, cols: s.pictures()[0].cols, rows: 1, line: 6 }]);
 }
 
 #[test]

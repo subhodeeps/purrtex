@@ -80,6 +80,7 @@ The math is light gray, for a dark background. The value is `INK` in the same fi
 
 * To the right of a drawn formula the text is moved, so a program that reads the mouse, such as Claude Code in fullscreen, selects other columns there than the ones you see.
 * Programs that draw pictures themselves, such as `kitten icat`, have not been tested inside `purrtex`.
+* If the size of the window changes while a program prints a lot of text, a part of it can be garbled.
 * The formulas of a Markdown file do not rescale when the font size changes. Run `purrtex` again.
 
 ## Ghostty
@@ -88,13 +89,13 @@ The math is light gray, for a dark background. The value is `INK` in the same fi
 
 The folder [`screenshots`](screenshots) also has a picture of [Kitty alone](screenshots/kitty.png) and of [Ghostty alone](screenshots/ghostty.png).
 
-Kitty is the terminal for which `purrtex` is written. Ghostty follows its [graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and can tie a picture to a character since version 1.4, so the formulas are drawn in the same way. There are two differences: Ghostty does not draw large text, so the main heading of a Markdown file has the normal size, and it has no counterpart to the shortcut for the last reply. In an older version the program runs without `purrtex`.
+Ghostty follows the [graphics protocol of Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and can tie a picture to a character since version 1.4, so the formulas are drawn in the same way. There are two differences: Ghostty does not draw large text, so the main heading of a Markdown file has the normal size, and it has no counterpart to the shortcut for the last reply. In an older version the program runs without `purrtex`.
 
 ## Icon
 
 <p align="center"><img src="icon/strip.png" width="480" alt="The purrtex icon and its three variants"></p>
 
-The icon is a square root with the ears of a cat. Its face is made of `^` and `_`, the signs of LaTeX for superscripts and subscripts. `swift icons.swift` in the folder `icon` draws it and the variants.
+`swift icons.swift` in the folder `icon` draws the icon and its variants.
 
 ## Tests
 
@@ -103,7 +104,7 @@ cargo test --release
 SEEDS=5000 cargo test --release --test view     # more random documents
 ```
 
-The tests run `purrtex` in a terminal without a window. One test compares this terminal with the engine of Kitty and is skipped if Kitty is not installed. Ghostty has been checked by eye, in its window.
+The tests run `purrtex` in a terminal without a window. One test compares this terminal with the engine of Kitty and is skipped if Kitty is not installed.
 
 ## Related projects
 

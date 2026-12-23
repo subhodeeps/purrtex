@@ -195,6 +195,15 @@ pub fn wrap(command: &[String]) -> c_int {
                     libc::kill(-child, libc::SIGCONT);
                     RESIZED.store(true, Relaxed);
                 } else if now == child {
+                    // what it wrote after the last look; a program in the background may go on forever
+                    for _ in 0..64 {
+                        if poll(&mut fds[1..2], 0) <= 0 {
+                            break;
+                        }
+                        let Some(new) = read(master, &mut data) else { break };
+                        write_all(1, &view.feed(new));
+                    }
+                    write_all(1, &view.flush());
                     break;
                 }
             }

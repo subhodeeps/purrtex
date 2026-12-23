@@ -132,6 +132,19 @@ fn is_math(tex: &str) -> bool {
 pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
     let (height, width) = screen.size();
     let (height, width) = (height.get() as usize, width.get() as usize);
+    if main.is_some() {
+        // a formula ends with a dollar sign that has no space before it, unlike a list of prices or variables
+        let (mut dollars, mut ends) = (false, false);
+        for row in screen.rows(0, width as u16) {
+            for (k, _) in row.match_indices('$') {
+                dollars = true;
+                ends |= !row[..k].ends_with(' ');
+            }
+        }
+        if !ends {
+            return Page { top: 0, bottom: height, found: Vec::new(), whole: Vec::new(), new: false, dollars };
+        }
+    }
     let rows: Vec<Row> = (0..height).map(|row| Row::read(screen, row, width)).collect();
     // Claude Code: a header line above, and an empty line and the input between two rules below
     let box_top = (0..height).rev().filter(|&r| rows[r].is_rule()).nth(1);
