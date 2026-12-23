@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Capture the dotfiles desktop and the Claude Code screenshots for purrtex.
 
-    utils/screenshot-claude.py main                      screenshot/screenshot.png, about 35 seconds
+    utils/screenshot-claude.py desktop FILE              fastfetch, a plot, a program and mactop, about 35 seconds
     utils/screenshot-claude.py combined CONVERSATION     three Kitty windows and one of Ghostty, about 15 seconds
     utils/screenshot-claude.py kitty CONVERSATION        Kitty only
     utils/screenshot-claude.py ghostty CONVERSATION      Ghostty only
     utils/screenshot-claude.py compare CONVERSATION      Kitty on the left, Ghostty on the right
 
 The last four go to screenshots/claude-*.png in purrtex, and the combined one also to screenshot/latex.png.
+FILE is a JSON file with the content of the desktop picture: "picture" (where it goes), "folder" and "listing" (for the
+shell on the left), "image", "commands" (each with the seconds to wait after it) and "height" of the window they run in.
 CONVERSATION is the ID of a Claude Code conversation in this folder. All open apps are hidden during this time
 and come back at the end. Leave the keyboard and the mouse alone: if another window comes to the front, no
 picture is taken. The app that runs the script needs the permission for screen recording.
 """
 import fcntl
 import glob
+import json
 import os
 import pty
 import re
@@ -31,7 +34,6 @@ import uuid
 
 HOME = os.environ['HOME']
 REPO = os.environ.get('DOTFILES_MACOS', f'{HOME}/dotfiles_macos')
-JULIA = os.environ.get('COMPY_PHYS_JULIA', f'{HOME}/Documents/compy_phys_julia') + '/bifurcation_metal'
 UTILS = os.path.join(REPO, 'utils')
 PURRTEX_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALLPAPER = f'{REPO}/wallpaper/mandelbrot_set_7680x4320.png'
@@ -158,19 +160,22 @@ def output(command):
     return '/bin/sh', '-c', f'sleep 1; {command}; printf "\\033[?25l"; exec sleep 60'
 
 
-def main_picture(x, y, width, height):
-    w, h, upper = (width - 3 * GAP) // 2, (height - 3 * GAP) // 2, 647
+def desktop_picture(x, y, width, height, content):
+    """Fastfetch and a listing, a plot, a program, and mactop with its load."""
+    folder, image = os.path.expanduser(content['folder']), os.path.expanduser(content['image'])
+    w, h, upper = (width - 3 * GAP) // 2, content['height'], 647
     left, right = x + GAP, x + 2 * GAP + w
-    Window(right, y + 2 * GAP + h, w, h, '/opt/homebrew/bin/mactop', title='mactop')
-    julia = Window(right, y + GAP, w, h, folder=JULIA)
-    plot = output(f'{os.path.dirname(KITTY)}/kitten icat --place 100x15@2x0 --scale-up demo/bifurcation.png')
-    Window(left, y + 2 * GAP + upper, w, height - 3 * GAP - upper, *plot, title='kitten icat demo/bifurcation.png')
-    shell = Window(left, y + GAP, w, upper, folder=JULIA)
+    Window(right, y + 2 * GAP + h, w, height - 3 * GAP - h, '/opt/homebrew/bin/mactop', title='mactop')
+    program = Window(right, y + GAP, w, h, folder=folder)
+    name = f'{os.path.basename(os.path.dirname(image))}/{os.path.basename(image)}'
+    plot = output(f'{os.path.dirname(KITTY)}/kitten icat --place 100x15@2x0 --scale-up {shlex.quote(image)}')
+    Window(left, y + 2 * GAP + upper, w, height - 3 * GAP - upper, *plot, title=f'kitten icat {name}')
+    shell = Window(left, y + GAP, w, upper, folder=folder)
     time.sleep(2)
-    julia.enter('clear', 0.4)
-    julia.enter('bat -r 61:68 bifurcation_metal.jl', 0.6)
-    julia.enter('julia -t auto --project=. bifurcation_metal.jl 30', 0.2)
-    shell.enter('lsd -l bifurcation.* *.md *.py *.toml')
+    program.enter('clear', 0.4)
+    for line, wait in content['commands']:
+        program.enter(line, wait)
+    shell.enter(content['listing'])
     time.sleep(18)  # until mactop shows the load
 
 
@@ -249,16 +254,18 @@ if __name__ == '__main__':
     which, *conversation = sys.argv[1:] or ['help']
     if which == 'type':
         sys.exit(type_into(*conversation))
-    if (which, len(conversation)) not in (('main', 0), ('combined', 1), ('kitty', 1), ('ghostty', 1), ('compare', 1)):
+    if (which, len(conversation)) not in (('desktop', 1), ('combined', 1), ('kitty', 1), ('ghostty', 1), ('compare', 1)):
         sys.exit(__doc__)
     desktop = subprocess.Popen(['swift', f'{UTILS}/desktop.swift', WALLPAPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     with tempfile.TemporaryDirectory() as sockets:
         try:
             number, *area = desktop.stdout.readline().split() or sys.exit('The screen is locked.')
             area = [int(value) for value in area]
-            if which == 'main':
-                main_picture(*area)
-                capture(desktop, number, area, f'{REPO}/screenshot/screenshot.png')
+            if which == 'desktop':
+                with open(conversation[0]) as file:
+                    content = json.load(file)
+                desktop_picture(*area, content)
+                capture(desktop, number, area, os.path.expanduser(content['picture']))
             else:
                 if which in ('kitty', 'ghostty'):
                     sessions = one_terminal(Window if which == 'kitty' else Ghostty, *area, *conversation)
