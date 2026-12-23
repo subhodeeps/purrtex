@@ -1,7 +1,7 @@
 //! Runs a program such as Claude Code in a terminal of its own, and shows its screen with typeset formulas.
 
 use crate::claude::watch;
-use crate::util::is_kitty;
+use crate::util::{terminal, Terminal};
 use crate::view::View;
 use libc::{c_char, c_int, pollfd, termios, winsize};
 use std::ffi::{CStr, CString};
@@ -122,7 +122,7 @@ unsafe fn run(program: *const *const c_char) -> ! {
 pub fn wrap(command: &[String]) -> c_int {
     let args: Vec<CString> = command.iter().filter_map(|a| CString::new(a.as_str()).ok()).collect();
     let pointers: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect();
-    if !is_kitty() || !std::io::stdin().is_terminal() {
+    if terminal() == Terminal::Other || !std::io::stdin().is_terminal() {
         // SAFETY: the list ends with null.
         unsafe { libc::execvp(pointers[0], pointers.as_ptr()) }; // no place for pictures, so the program runs by itself
         eprintln!("purrtex: {}: {}", command[0], std::io::Error::last_os_error());

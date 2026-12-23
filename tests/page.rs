@@ -3,7 +3,7 @@
 mod common;
 use common::{Picture, Terminal, CELL};
 use purrtex::page::layout;
-use purrtex::util::Cells;
+use purrtex::util::{self, Cells};
 use std::path::Path;
 
 const COLS: u16 = 60;
@@ -16,7 +16,7 @@ fn cells() -> Cells {
 fn page(markdown: &str) -> (Vec<String>, Vec<Picture>) {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files");
     let mut terminal = Terminal::new(80, COLS);
-    let out = layout(markdown, Path::new(folder), cells(), true);
+    let out = layout(markdown, Path::new(folder), cells(), util::Terminal::Kitty);
     terminal.write(out.replace('\n', "\r\n").as_bytes());
     let mut rows = terminal.rows(0);
     rows.truncate(rows.iter().rposition(|r| !r.is_empty()).map_or(0, |k| k + 1));
@@ -42,18 +42,20 @@ fn paragraphs_and_lists() {
 
 #[test]
 fn styles_and_links() {
-    let out = layout("**bold** *it* `code x` ~~no~~ [link](https://example.org)", Path::new("."), cells(), true);
+    let out = layout("**bold** *it* `code x` ~~no~~ [link](https://example.org)", Path::new("."), cells(), util::Terminal::Kitty);
     for part in ["\x1b[1mbold\x1b[0m ", "\x1b[3mit\x1b[0m", "\x1b[36mcode\x1b[0m \x1b[36mx\x1b[0m", "\x1b[9mno\x1b[0m", "\x1b]8;;https://example.org\x1b\\link\x1b]8;;\x1b\\"] {
         assert!(out.contains(part), "{part:?} is not in {out:?}");
     }
-    assert!(layout("# A *title*", Path::new("."), cells(), true).contains("\x1b]66;s=2;A title\x1b\\"));
+    assert!(layout("# A *title*", Path::new("."), cells(), util::Terminal::Kitty).contains("\x1b]66;s=2;A title\x1b\\"));
+    let title = layout("# A *title*", Path::new("."), cells(), util::Terminal::Ghostty);
+    assert!(!title.contains("\x1b]66") && title.contains("title"), "Ghostty does not draw large text");
     assert_eq!(text("## Section\ntext"), "\nSection\n\ntext");
     assert_eq!(text("a<br>b <kbd>K</kbd>"), "\na\nb K");
 }
 
 #[test]
 fn nothing_in_a_file_reaches_the_terminal_as_a_command() {
-    let out = layout("a\x1b]0;title\x07b \u{10eeee}\u{305} `\x1b[2J`", Path::new("."), cells(), true);
+    let out = layout("a\x1b]0;title\x07b \u{10eeee}\u{305} `\x1b[2J`", Path::new("."), cells(), util::Terminal::Kitty);
     assert!(!out.contains("\x1b]0") && !out.contains("\x1b[2J") && !out.contains('\x07') && !out.contains('\u{10eeee}'));
 }
 
@@ -104,7 +106,7 @@ fn pictures() {
 
 #[test]
 fn without_kitty_the_source_stays() {
-    let out = layout("# Title\n\nthe mass $M$\n\n$$\na\n$$\n\n![a wave](wave.png)", Path::new("."), cells(), false);
+    let out = layout("# Title\n\nthe mass $M$\n\n$$\na\n$$\n\n![a wave](wave.png)", Path::new("."), cells(), util::Terminal::Other);
     assert!(!out.contains("\x1b_G") && !out.contains("\x1b]66"));
     assert!(out.contains("$M$") && out.contains("$$") && out.contains("wave"));
 }
@@ -113,7 +115,7 @@ fn without_kitty_the_source_stays() {
 fn a_long_text() {
     let markdown = "the mass $M_{1}$ and\n\n$$x^2$$\n\n".repeat(300);
     let start = std::time::Instant::now();
-    let out = layout(&markdown, Path::new("."), cells(), true);
+    let out = layout(&markdown, Path::new("."), cells(), util::Terminal::Kitty);
     assert_eq!(out.matches("a=t,f=100").count(), 600);
     assert!(start.elapsed().as_secs() < 5);
 }

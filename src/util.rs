@@ -54,12 +54,34 @@ pub fn quit(message: &str) -> ! {
     std::process::exit(1)
 }
 
-/// Whether pictures can be drawn: the output goes to a window of Kitty. The setting `term` can give TERM another value.
-/// tmux and an editor that was started from Kitty inherit the number of its window, but set variables of their own.
-pub fn is_kitty() -> bool {
+/// What shows the output
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Terminal {
+    /// No pictures: another terminal, a file or a pipe
+    Other,
+    Kitty,
+    /// It draws the pictures of Kitty, but not its large text.
+    Ghostty,
+}
+
+/// The terminal by the variables that it sets, because its setting `term` can give TERM another value.
+/// tmux and an editor that was started from a terminal inherit these variables, but set some of their own.
+pub fn terminal() -> Terminal {
     let get = |name| std::env::var(name).unwrap_or_default();
-    let inside = !get("KITTY_WINDOW_ID").is_empty() && get("TMUX").is_empty() && matches!(get("TERM_PROGRAM").as_str(), "" | "kitty");
-    std::io::stdout().is_terminal() && (get("TERM") == "xterm-kitty" || inside)
+    let (term, program) = (get("TERM"), get("TERM_PROGRAM"));
+    // Ghostty can tie a picture to a character since version 1.4
+    let version = get("TERM_PROGRAM_VERSION");
+    let mut parts = version.split(['.', '-']).map(|n| n.parse().unwrap_or(0));
+    let is_new = version.is_empty() || (parts.next(), parts.next()) >= (Some(1), Some(4));
+    match program.as_str() {
+        _ if !std::io::stdout().is_terminal() => Terminal::Other,
+        _ if term == "xterm-kitty" => Terminal::Kitty,
+        _ if !get("TMUX").is_empty() => Terminal::Other,
+        "ghostty" if is_new => Terminal::Ghostty,
+        "" if term == "xterm-ghostty" => Terminal::Ghostty, // over ssh
+        "" | "kitty" if !get("KITTY_WINDOW_ID").is_empty() => Terminal::Kitty,
+        _ => Terminal::Other,
+    }
 }
 
 /// A text without the codes for styles and links

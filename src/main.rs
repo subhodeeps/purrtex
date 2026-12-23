@@ -2,7 +2,7 @@ use purrtex::{claude, page, util, wrap};
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 
-const HELP: &str = "purrtex draws LaTeX in the Kitty terminal.
+const HELP: &str = "purrtex draws LaTeX in the terminals Kitty and Ghostty.
 
   purrtex PROGRAM [ARGUMENTS]   run a program and draw the formulas on its screen
   purrtex FILE.md ...           show Markdown files
@@ -10,7 +10,7 @@ const HELP: &str = "purrtex draws LaTeX in the Kitty terminal.
   purrtex --claude [N]          show the last reply of Claude Code in this folder, or the Nth from the end";
 
 fn show(markdown: &str, base: &Path) {
-    let text = page::layout(markdown, base, util::cells(), util::is_kitty());
+    let text = page::layout(markdown, base, util::cells(), util::terminal());
     util::print(&if std::io::stdout().is_terminal() { text } else { util::plain(&text) });
 }
 

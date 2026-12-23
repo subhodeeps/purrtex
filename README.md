@@ -1,8 +1,8 @@
 # purrtex
 
-`purrtex` draws LaTeX in the [Kitty](https://sw.kovidgoyal.net/kitty/) terminal. It runs a program such as Claude Code and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
+`purrtex` draws LaTeX in the terminals [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org). It runs a program such as Claude Code and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
 
-![Claude Code, a Markdown note and the zsh prompt with formulas drawn by purrtex](latex.png)
+![Formulas drawn by purrtex in three Kitty windows and one Ghostty window (top right)](screenshots/combined.png)
 
 ## Usage
 
@@ -31,7 +31,7 @@ $$\int_0^\infty e^{-x^2}\,dx$$             display style
 
 No quotes are needed. The line stays in the history as it was typed. Other commands, such as `echo $HOME`, are passed to zsh unchanged.
 
-This line in `kitty.conf` shows the last reply of Claude Code over the current window when you press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>, and any key closes it:
+In Kitty, this line in `kitty.conf` shows the last reply of Claude Code over the current window when you press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>, and any key closes it:
 
 ```
 map cmd+shift+m launch --type=overlay --cwd=current --title "Claude's reply" zsh -c '~/.local/bin/purrtex --claude; read -sk1'
@@ -39,7 +39,7 @@ map cmd+shift+m launch --type=overlay --cwd=current --title "Claude's reply" zsh
 
 ## Installation
 
-`purrtex` needs Kitty and, to build it, [Rust](https://www.rust-lang.org/tools/install) (`brew install rust`). If `bat` is installed, it colors the code blocks of Markdown files.
+`purrtex` needs Kitty, or Ghostty 1.4 or later, and, to build it, [Rust](https://www.rust-lang.org/tools/install) (`brew install rust`). If `bat` is installed, it colors the code blocks of Markdown files.
 
 ```bash
 git clone https://github.com/subhodeeps/purrtex
@@ -47,7 +47,7 @@ cd purrtex
 cargo install --path . --root ~/.local
 ```
 
-This puts the program in `~/.local/bin`, which has to be in your `PATH`. It has been tested on macOS with Kitty 0.51.1.
+This puts the program in `~/.local/bin`, which has to be in your `PATH`. It has been tested on macOS with Kitty 0.51.1 and Ghostty 1.4.0.
 
 ## Formulas in a running program
 
@@ -80,6 +80,14 @@ The math is light gray, for a dark background. The value is `INK` in the same fi
 * Programs that draw pictures themselves, such as `kitten icat`, have not been tested inside `purrtex`.
 * The formulas of a Markdown file do not rescale when the font size changes. Run `purrtex` again.
 
+## Ghostty
+
+![The same conversation in Kitty (left) and Ghostty (right)](screenshots/compare.png)
+
+The folder [`screenshots`](screenshots) also has a picture of [Kitty alone](screenshots/kitty.png) and of [Ghostty alone](screenshots/ghostty.png).
+
+Kitty is the terminal for which `purrtex` is written. Ghostty follows its [graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and can tie a picture to a character since version 1.4, so the formulas are drawn in the same way. There are two differences: Ghostty does not draw large text, so the main heading of a Markdown file has the normal size, and it has no counterpart to the shortcut for the last reply. In an older version the program runs without `purrtex`.
+
 ## Tests
 
 ```bash
@@ -87,7 +95,7 @@ cargo test --release
 SEEDS=5000 cargo test --release --test view     # more random documents
 ```
 
-The tests run `purrtex` in a terminal without a window. One test compares this terminal with the engine of Kitty and is skipped if Kitty is not installed.
+The tests run `purrtex` in a terminal without a window. One test compares this terminal with the engine of Kitty and is skipped if Kitty is not installed. Ghostty has been checked by eye, in its window.
 
 ## Related projects
 

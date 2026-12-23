@@ -198,7 +198,7 @@ fn without_a_place_for_pictures_the_program_runs_by_itself() {
     let output = Command::new(PURRTEX).args(["sh", "-c", script]).env("TERM", "xterm-kitty").output().unwrap();
     assert_eq!((output.status.code(), output.stdout.as_slice()), (Some(4), &b"the mass $M$\n\n"[..]), "into a file");
     let run = |variables: &str| {
-        let line = format!("unset KITTY_WINDOW_ID TMUX TERM_PROGRAM; TERM=xterm-256color {variables} exec \"$0\" sh -c \"$1\"");
+        let line = format!("unset KITTY_WINDOW_ID TMUX TERM_PROGRAM TERM_PROGRAM_VERSION; TERM=xterm-256color {variables} exec \"$0\" sh -c \"$1\"");
         let mut window = Window::open(Command::new("sh").args(["-c", &line, PURRTEX, script]), 24, 80);
         assert_eq!(window.end(), 4);
         window.terminal.pictures(0).len()
@@ -207,6 +207,11 @@ fn without_a_place_for_pictures_the_program_runs_by_itself() {
     assert_eq!(run("KITTY_WINDOW_ID=1"), 1, "Kitty with another value of TERM");
     assert_eq!(run("KITTY_WINDOW_ID=1 TMUX=x"), 0, "tmux in Kitty");
     assert_eq!(run("KITTY_WINDOW_ID=1 TERM_PROGRAM=vscode"), 0, "an editor that was started from Kitty");
+    assert_eq!(run("TERM=xterm-ghostty TERM_PROGRAM=ghostty TERM_PROGRAM_VERSION=1.4.0"), 1, "Ghostty");
+    assert_eq!(run("TERM_PROGRAM=ghostty TERM_PROGRAM_VERSION=1.10.1"), 1, "a later one with another value of TERM");
+    assert_eq!(run("TERM=xterm-ghostty TERM_PROGRAM=ghostty TERM_PROGRAM_VERSION=1.3.1"), 0, "it cannot tie pictures to characters");
+    assert_eq!(run("TERM=xterm-ghostty"), 1, "Ghostty over ssh");
+    assert_eq!(run("TERM_PROGRAM=ghostty TERM_PROGRAM_VERSION=1.4.0 TMUX=x"), 0, "tmux in Ghostty");
 }
 
 #[test]

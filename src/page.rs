@@ -2,7 +2,7 @@
 
 use crate::kitty;
 use crate::math::{typeset, Picture};
-use crate::util::{pipe, plain, Cells};
+use crate::util::{pipe, plain, Cells, Terminal};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::collections::VecDeque;
 use std::mem::take;
@@ -59,6 +59,8 @@ struct Page<'a> {
     base: &'a Path,
     /// Whether the terminal shows pictures
     draw: bool,
+    /// Whether the main heading can have the double size
+    large: bool,
     out: String,
     /// The words of the current paragraph, and whether the next text belongs to the last of them
     words: Vec<Word>,
@@ -99,13 +101,15 @@ fn formulas(events: &[Event], cells: Cells) -> VecDeque<Option<Picture>> {
     })
 }
 
-/// Lay out Markdown whose pictures are in the folder `base`. Without `draw`, formulas stay as source.
-pub fn layout(markdown: &str, base: &Path, cells: Cells, draw: bool) -> String {
+/// Lay out Markdown whose pictures are in the folder `base`. In another terminal formulas stay as source.
+pub fn layout(markdown: &str, base: &Path, cells: Cells, terminal: Terminal) -> String {
+    let draw = terminal != Terminal::Other;
     let text: String = markdown.chars().filter(|&c| (!c.is_control() || matches!(c, '\n' | '\t')) && c != kitty::ANCHOR).collect();
     let mut page = Page {
         cells,
         base,
         draw,
+        large: terminal == Terminal::Kitty,
         out: String::new(),
         words: Vec::new(),
         joined: false,
@@ -255,7 +259,7 @@ impl Page<'_> {
                 self.styles.pop();
                 let title = Word::join(take(&mut self.words));
                 // Kitty can show text in double size, but no formula
-                if level == HeadingLevel::H1 && self.draw && 2 * title.width < self.room() && !title.text.contains(kitty::ANCHOR) {
+                if level == HeadingLevel::H1 && self.large && 2 * title.width < self.room() && !title.text.contains(kitty::ANCHOR) {
                     self.put(Word { text: format!("{HEAD}\x1b]66;s=2;{}\x1b\\{OFF}", plain(&title.text)), below: 1, ..title });
                 } else {
                     self.words.push(title);
