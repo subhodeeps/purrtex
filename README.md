@@ -2,21 +2,28 @@
 
 <img src="icon/icon.png" align="left" width="84" alt="The purrtex icon: a square root with the ears of a cat">
 
-`purrtex` draws LaTeX in the terminals [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org). It runs a program such as Claude Code and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
+`purrtex` draws LaTeX in the terminals [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org). It runs a program such as Claude Code or Codex CLI and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
 
-![Formulas drawn by purrtex in three Kitty windows and one Ghostty window (top right)](screenshots/combined.png)
+![Formulas drawn by purrtex in three Kitty windows and one Ghostty window (top right)](screenshots/claude-combined.png)
 
 ## Usage
 
 ```bash
 purrtex claude                # Claude Code with typeset formulas
 purrtex claude --resume       # arguments go to the program
+purrtex codex --no-daemon     # Codex CLI with typeset formulas
 purrtex PROGRAM               # any other program
 purrtex notes.md              # a Markdown file
 pbpaste | purrtex             # Markdown from the clipboard
 purrtex --claude              # the last reply of Claude Code in this folder
 purrtex --claude 2            # the reply before it
 ```
+
+Codex CLI 0.180.0 converts ordinary LaTeX into terminal text. To keep the TeX available to `purrtex`, ask Codex to put each display equation on its own line, enclose it in double dollar signs, and wrap the whole expression in Markdown backticks. For example, the Markdown source of one such equation is `` `$$r_{\rm ph}=3GM/c^2$$` ``.
+
+The left Kitty window shows Codex’s derivation of the Schwarzschild photon sphere and shadow, with the equations typeset by `purrtex`. The right windows show a Markdown note and the zsh prompt.
+
+![Codex deriving the photon sphere and shadow in Kitty, beside the logistic-map note and two zsh formulas](screenshots/codex-kitty.png)
 
 Claude Code often writes math as plain text, so ask it for LaTeX. To start it through `purrtex` every time, add this line to `~/.zshrc`:
 
@@ -85,9 +92,23 @@ The math is light gray, for a dark background. The value is `INK` in the same fi
 
 ## Ghostty
 
-![The same conversation in Kitty (left) and Ghostty (right)](screenshots/compare.png)
+![The same conversation in Kitty (left) and Ghostty (right)](screenshots/claude-compare.png)
 
-The folder [`screenshots`](screenshots) also has a picture of [Kitty alone](screenshots/kitty.png) and of [Ghostty alone](screenshots/ghostty.png).
+Each layout is available for both CLIs.
+
+| Layout | Claude Code | Codex CLI |
+| --- | --- | --- |
+| Kitty | [Screenshot](screenshots/claude-kitty.png) | [Screenshot](screenshots/codex-kitty.png) |
+| Ghostty | [Screenshot](screenshots/claude-ghostty.png) | [Screenshot](screenshots/codex-ghostty.png) |
+| Side by side | [Screenshot](screenshots/claude-compare.png) | [Screenshot](screenshots/codex-compare.png) |
+| Combined desktop | [Screenshot](screenshots/claude-combined.png) | [Screenshot](screenshots/codex-combined.png) |
+
+To reproduce the Kitty layout on macOS, use the script for the session you want to show. Both scripts use the wallpaper, demo note, and desktop helper in `~/dotfiles_macos`. Set `DOTFILES_MACOS` if your checkout is elsewhere.
+
+```bash
+python3 utils/screenshot-codex.py kitty CODEX_SESSION_ID
+python3 utils/screenshot-claude.py kitty CLAUDE_SESSION_ID
+```
 
 Ghostty follows the [graphics protocol of Kitty](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and can tie a picture to a character since version 1.4, so the formulas are drawn in the same way. There are two differences: Ghostty does not draw large text, so the main heading of a Markdown file has the normal size, and it has no counterpart to the shortcut for the last reply. In an older version the program runs without `purrtex`.
 
