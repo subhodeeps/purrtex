@@ -5,8 +5,9 @@ use vt100::{Color, Screen};
 
 /// What no formula contains: code or the border of a table
 const STOP: char = '\u{fffc}';
-/// A label of the program on top of the text
+/// A label of the program on top of the text, and how many formulas it can hide
 const LABEL: char = '\u{fffd}';
+const UNDER: usize = 4;
 
 /// Cells of one row that belong to a formula. The text behind them, up to `limit`, moves up to a shorter picture.
 #[derive(Clone, Copy)]
@@ -195,7 +196,7 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
     };
 
     let mut found = Vec::new();
-    let (mut whole, mut new) = (Vec::new(), false);
+    let (mut whole, mut starts, mut new) = (Vec::new(), Vec::new(), false);
     let (mut open, mut close) = (Vec::new(), None); // where a formula that an edge or a label cuts may be
     for (n, p) in paragraphs.iter().enumerate() {
         let mut at = 0;
@@ -246,6 +247,7 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
             let mut around = p[..start].iter().filter(|c| c.1 == first).chain(p[at..].iter().filter(|c| c.1 == last));
             let alone = double && around.all(|c| matches!(c.0, ' ' | '⏺' | '●'));
             whole.push(Formula { name, tex: tex.clone(), display: double });
+            starts.push((n, start));
             found.extend(place(tex, alone, &p[start..at], (0, 0)));
         }
     }
@@ -266,7 +268,8 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
         let end = stop(start);
         let inside = skeleton(&text(&p[start + marks..end]));
         let fits = |f: &&Formula| f.display == double && f.name.starts_with(&inside) && (double || !inside.is_empty());
-        let Some(f) = known.after(&whole[..k], fits) else { continue };
+        let under = if p[..start].iter().any(|c| c.0 == LABEL) { UNDER } else { 0 };
+        let Some(f) = known.after(&whole[..k], under, fits) else { continue };
         // behind a label the formula may go on to its end
         let behind = (end..p.len()).find(|&k| !cuts(&p[k])).unwrap_or(p.len());
         let close = dollars(p, behind, double).filter(|&e| e < stop(behind) && f.name.ends_with(&skeleton(&text(&p[behind..e]))));
@@ -280,6 +283,29 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
         found.extend(place(f.tex.clone(), double, &seen, (0, if close.is_some() { 0 } else { rows })));
         break;
     }
+    // a formula that begins under a label: its picture would lie there, so the rest of its source is hidden
+    for (n, p) in paragraphs.iter().enumerate().filter(|_| main.is_none()) {
+        let Some(from) = p.iter().rposition(|c| c.0 == LABEL).map(|k| k + 1) else { continue };
+        let end = dollars(p, from, false);
+        let double = end.is_some_and(|e| p.get(e + 1).is_some_and(|c| c.0 == '$'));
+        let seen = &p[from..end.map_or(p.len(), |e| e + 1 + usize::from(double))];
+        let inside = skeleton(&text(&p[from..end.unwrap_or(p.len())]));
+        let drawn = |c: &Place| found.iter().flat_map(|f: &Found| &f.spans).any(|s| s.row == c.1 && (s.from..s.to).contains(&c.2));
+        if seen.iter().any(|c| cuts(c) || drawn(c)) {
+            continue;
+        }
+        let closes = p.get(from + seen.len()).is_none_or(|c| c.0.is_whitespace() || matches!(c.0, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']'));
+        let fits = |f: &&Formula| match end {
+            Some(_) => f.display == double && closes && f.name.ends_with(&inside),
+            None => p[p.len() - 1].1 + 1 == bottom && inside.len() > 1 && f.name.contains(&inside),
+        };
+        let k = starts.partition_point(|&s| s < (n, from));
+        let before = if end.is_some() { known.before(&whole[k..], fits) } else { None };
+        if let Some(f) = before.or_else(|| known.after(&whole[..k], UNDER, fits)) {
+            found.extend(place(f.tex.clone(), false, seen, (1, 0)));
+        }
+    }
+    found.sort_by_key(|f| f.spans.first().map(|s| (s.row, s.from)));
     let dollars = rows.iter().any(|r| r.dollar);
     Page { top, bottom, found, whole, new, dollars }
 }

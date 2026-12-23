@@ -144,6 +144,36 @@ fn a_period_leaves_with_its_formula() {
 }
 
 #[test]
+fn a_label_hides_the_beginning_of_a_formula() {
+    let text = ["the mass $M$", "so $a$ and then $b + c + d + e$, but $x$ is", "+ 1 and $y$ or $z = 1", "+ 2$ end", ""];
+    let row = |col: usize, count: usize, last: usize| {
+        let mut s = Session::new(count as u16, 60);
+        s.view.known.extend(&[text.join("\n")]);
+        let lines = text.map(str::to_string);
+        s.write("\x1b[?1049h");
+        s.write(frame(&lines, 0, count).replace("\x1b[?2026l", &format!("\x1b[{count};{}H\x1b[48;5;237m{}\x1b[m\x1b[?2026l", col + 1, "#".repeat(last - col))));
+        s.rows()[count - 1].clone()
+    };
+    let is = |shown: String, wanted: &str| assert_eq!(shown.split_whitespace().collect::<Vec<_>>().join(" "), wanted, "{shown}");
+    is(row(12, 2, 24), "so and t ############ but is"); // $a$ and $x$ are drawn
+    is(row(12, 2, 30), "so and t ##################but is"); // only its last dollar sign was visible
+    is(row(6, 3, 17), "+ 1 an###########"); // $y$ is under it, and the next one goes on below the screen
+    is(row(6, 3, 19), "+ 1 an############# 1"); // a single character can be anything
+    is(row(1, 2, 3), "s## and then , but is"); // it covers the beginning of $a$
+}
+
+#[test]
+fn a_formula_from_above_and_one_behind_it() {
+    let mut s = Session::new(5, 60);
+    let lines = ["in this frame $\\sin\\alpha = b", "+ \\sqrt{f(r)}/r$ and $y$ too", "", "", "", "", ""].map(str::to_string);
+    s.view.known.extend(&[lines.join("\n")]);
+    s.write("\x1b[?1049h");
+    s.write(frame(&lines, 1, 5));
+    let cols = s.pictures()[0].cols;
+    assert_eq!(s.rows()[0], format!("and {} too", " ".repeat(cols)));
+}
+
+#[test]
 fn errors_and_the_line_of_the_cursor_stay_as_source() {
     let mut s = Session::new(24, 80);
     s.write("an error $\\frac{a}$ here\r\n$x$ typed");

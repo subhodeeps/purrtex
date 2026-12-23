@@ -152,11 +152,20 @@ fn formulas_that_an_edge_cuts() {
     // the first lines are above the edge
     let cut = page(&format!("2 + 3\n$$\n\ntwo $b$\n\n$$\ny = 4 +\n5\n$$\n\nend $c${rule}"), &known);
     let found: Vec<_> = cut.found.iter().map(|f| (f.tex.trim(), f.hidden)).collect();
-    assert_eq!(found, [("b", (0, 0)), ("y = 4 +\n5", (0, 0)), ("c", (0, 0)), ("x = 1 +\n2 + 3", (2, 0))]);
+    assert_eq!(found, [("x = 1 +\n2 + 3", (2, 0)), ("b", (0, 0)), ("y = 4 +\n5", (0, 0)), ("c", (0, 0))]);
     // the last lines are below it
     let cut = page(&format!("one $a$\n\n$$\nx = 1 +\n2 + 3\n$$\n\ntwo $b$\n\n$$\ny = 4 +{rule}"), &known);
     let last = cut.found.last().unwrap();
     assert_eq!((last.tex.trim(), last.hidden), ("y = 4 +\n5", (0, 2)));
+}
+
+#[test]
+fn a_label_before_a_formula_that_goes_on_below() {
+    let text = "radius $3M$, because of the light rays. For M87 with $M=6.5$ and $D=16.8$ Mpc, this gives $\\theta_{\\rm sh}\\approx 40\\,\\mu$as. A ring of $42\\pm3\\,\\mu$as.";
+    let label = "\x1b[48;2;50;50;50m Jump to bottom (click) \x1b[49m";
+    let shown = format!("radius $3M$, because of the light rays. For M87\nwith {label}his gives $\\theta_{{\\rm\n\n{RULE}\n❯\n{RULE}");
+    let found = page(&shown, &known(&[text])).found;
+    assert_eq!(found.iter().map(|f| (f.tex.as_str(), f.hidden)).collect::<Vec<_>>(), [("3M", (0, 0)), (r"\theta_{\rm sh}\approx 40\,\mu", (0, 1))]);
 }
 
 #[test]

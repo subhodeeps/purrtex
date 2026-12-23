@@ -109,10 +109,10 @@ impl Known {
         log.or_else(|| self.previous.get(&first.name).filter(&fits))
     }
 
-    /// The formula after those on the screen that agrees with what is visible of it.
-    pub fn after(&self, page: &[Formula], fits: impl Fn(&&Formula) -> bool) -> Option<&Formula> {
+    /// The formula after those on the screen that agrees with what is visible of it. A label can hide some before it.
+    pub fn after(&self, page: &[Formula], hidden: usize, fits: impl Fn(&&Formula) -> bool) -> Option<&Formula> {
         let last = page.last()?;
-        let log = self.places(page, false).filter_map(|k| self.list.get(k)).find(&fits);
+        let log = self.places(page, false).filter_map(|k| self.list.get(k..)?.iter().take(hidden + 1).find(&fits)).next();
         log.or_else(|| self.next.get(&last.name).filter(&fits))
     }
 }

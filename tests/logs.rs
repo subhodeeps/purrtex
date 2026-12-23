@@ -65,10 +65,10 @@ fn neighbors_are_those_that_agree_with_the_screen() {
     let page = [formula("b"), formula("c")];
     let any = |_: &&Formula| true;
     assert_eq!(known.before(&page, any).unwrap().tex, "x", "the last place");
-    assert_eq!(known.after(&page, any).unwrap().tex, "y");
+    assert_eq!(known.after(&page, 0, any).unwrap().tex, "y");
     assert_eq!(known.before(&page, |f| f.name == "a").unwrap().tex, "a");
     assert!(known.before(&page, |f| f.name == "q").is_none());
-    assert!(known.before(&[], any).is_none() && known.after(&[], any).is_none());
+    assert!(known.before(&[], any).is_none() && known.after(&[], 0, any).is_none());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn neighbors_seen_on_the_screen() {
     let mut known = Known::default();
     known.see(&[formula("a"), formula("b"), formula("c")]);
     assert_eq!(known.before(&[formula("b")], |_| true).unwrap().tex, "a");
-    assert_eq!(known.after(&[formula("b")], |_| true).unwrap().tex, "c");
+    assert_eq!(known.after(&[formula("b")], 0, |_| true).unwrap().tex, "c");
 }
 
 /// One test, because it changes the home and the current folder of this process
