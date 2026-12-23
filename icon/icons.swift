@@ -85,7 +85,8 @@ let icons: [(Pen) -> Void] = [
     { $0.tile(); face($0, head: white, eye: 0x282a2e, cursor: deepTeal) },
     { $0.tile(light: true); face($0, head: dark, eye: white, cursor: teal) },
 ]
-// Without the margin and the shadow, so that the README can align it with the text
-let whole = picture([{ $0.tile(shadow: false); root($0, white, teal) }], 1024)
-save(NSBitmapImageRep(cgImage: whole.cgImage!.cropping(to: CGRect(x: 100, y: 100, width: 824, height: 824))!), "icon.png")
+// For the start of the README: the tile at the upper left, without a shadow. The free space on the right and below
+// (12 of 84 points) keeps the text and the screenshot away from it in viewers that add no space of their own.
+let whole = picture([{ $0.c.translateBy(x: -100, y: -100); $0.tile(shadow: false); root($0, white, teal) }], 1024)
+save(NSBitmapImageRep(cgImage: whole.cgImage!.cropping(to: CGRect(x: 0, y: 0, width: 961, height: 961))!), "icon.png")
 save(picture(icons, 480), "strip.png")
