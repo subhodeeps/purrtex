@@ -25,14 +25,14 @@ struct Pen {
         c.addPath(path); c.setLineWidth(width); c.setFillColor(rgb(color)); c.setStrokeColor(rgb(color)); c.drawPath(using: .fillStroke)
     }
     /// The tile has 824 of the 1024 units, like the icons of Apple.
-    func tile(light: Bool = false) {
+    func tile(light: Bool = false, shadow: Bool = true) {
         if light {  // a white tile looks larger than a dark one of the same size
             c.translateBy(x: 512 * 0.03, y: 512 * 0.03); c.scaleBy(x: 0.97, y: 0.97)
         }
         let (top, bottom): (UInt32, UInt32) = light ? (0xffffff, 0xe6e7ea) : (0x3a3d44, 0x222428)
         let shape = Path(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerRadius: 212, style: .continuous).cgPath
         c.saveGState()
-        c.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 22 * k, color: rgb(0, 0.32))
+        if shadow { c.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 22 * k, color: rgb(0, 0.32)) }
         c.addPath(shape); c.setFillColor(rgb(bottom)); c.fillPath(); c.restoreGState()
         c.saveGState(); c.addPath(shape); c.clip()
         c.drawLinearGradient(CGGradient(colorsSpace: cs, colors: [rgb(top), rgb(bottom)] as CFArray, locations: [0, 1])!,
@@ -85,5 +85,7 @@ let icons: [(Pen) -> Void] = [
     { $0.tile(); face($0, head: white, eye: 0x282a2e, cursor: deepTeal) },
     { $0.tile(light: true); face($0, head: dark, eye: white, cursor: teal) },
 ]
-save(picture([icons[0]], 1024), "icon.png")
+// Without the margin and the shadow, so that the README can align it with the text
+let whole = picture([{ $0.tile(shadow: false); root($0, white, teal) }], 1024)
+save(NSBitmapImageRep(cgImage: whole.cgImage!.cropping(to: CGRect(x: 100, y: 100, width: 824, height: 824))!), "icon.png")
 save(picture(icons, 480), "strip.png")
