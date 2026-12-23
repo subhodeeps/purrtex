@@ -203,7 +203,7 @@ def one_terminal(kind, x, y, width, height, conversation):
     w, upper = (width - 3 * GAP) // 2, (height - 3 * GAP) // 2 + 120
     right = x + 2 * GAP + w
     # Ghostty cannot be scrolled from here, so it gets only the part of the note that fits.
-    show = f'{PURRTEX} demo/logistic.md' if kind is Window else f"sed '/^## Chaos/,$d' demo/logistic.md | {PURRTEX}"
+    show = f'{PURRTEX} demo/logistic.md' if kind is Window else f"sed '/^which is the same/,$d' demo/logistic.md | {PURRTEX}"
     note = kind(right, y + GAP, w, upper, *output(show), title='purrtex demo/logistic.md')
     prompt = kind(right, y + 2 * GAP + upper, w, height - 3 * GAP - upper)
     session = claude(kind, x + GAP, y + GAP, w, height - 2 * GAP, conversation)
