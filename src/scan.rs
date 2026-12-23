@@ -83,10 +83,18 @@ impl Row {
         self.text.len() > 20 && self.text[..20].iter().all(|t| t.0 == '─')
     }
 
-    /// Whether a new paragraph starts here: a list item, a message
+    fn start(&self) -> String {
+        self.text.iter().map(|t| t.0).take(12).collect()
+    }
+
+    /// Whether a message or an item with a bullet starts here
     fn is_start(&self) -> bool {
-        let line: String = self.text.iter().map(|t| t.0).take(12).collect();
-        has!(r"^\s*([-*•⏺●❯>]\s|\d+[.)]\s)", &line)
+        has!(r"^\s*[•⏺●❯]\s", &self.start())
+    }
+
+    /// Whether a list item starts here, or a formula goes on with a minus sign
+    fn is_item(&self) -> bool {
+        has!(r"^\s*([-*>]\s|\d+[.)]\s)", &self.start())
     }
 }
 
@@ -112,6 +120,11 @@ fn repair(tex: &str) -> String {
 /// Whether text between two dollar signs is rather a sentence.
 fn is_prose(tex: &str) -> bool {
     has!(r"(?:(?<![\\{A-Za-z])[A-Za-z]{2,}[,.;:]?\s+){3}", tex)
+}
+
+/// Whether text that goes on in what looks like a list item is math: it has no words, and a sign that a price does not have.
+fn is_math(tex: &str) -> bool {
+    has!(r"[\\^_=]", tex) && !has!(r"(?<![\\{A-Za-z])[A-Za-z]{2,}[,.;:]?\s", tex)
 }
 
 /// The formulas on a screen. On the main screen, whose lines move into the history, the first `main` rows are done.
@@ -145,6 +158,9 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
             paragraphs.push(Vec::new());
         }
         if let Some(p) = paragraphs.last_mut() {
+            if let Some(end) = p.last_mut().filter(|_| !flows(r - 1) && row.is_item()) {
+                end.0 = '\n';
+            }
             p.extend(row.text.iter().map(|&(c, col)| (c, r, col)));
             if !flows(r) {
                 p.push((' ', r, width));
@@ -217,9 +233,13 @@ pub fn scan(screen: &Screen, known: &Known, main: Option<usize>) -> Page {
                 Some(None) => continue, // it is in code
                 Some(Some(formula)) => formula.tex.clone(),
                 None if !double && is_prose(&source) => continue,
+                None if source.contains('\n') && !is_math(&source) => {
+                    at = inner;
+                    continue;
+                }
                 None => {
                     new = true;
-                    repair(&source)
+                    repair(&source.replace('\n', " "))
                 }
             };
             let (first, last) = (p[start].1, p[end].1);

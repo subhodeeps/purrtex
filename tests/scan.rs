@@ -42,6 +42,20 @@ fn formulas_in_a_sentence() {
 }
 
 #[test]
+fn a_formula_goes_on_with_a_minus_sign() {
+    assert_eq!(formulas("so $\\beta = 1\n- \\alpha$, and"), ["\\beta = 1 - \\alpha"]);
+    assert_eq!(formulas("$$V = -\\frac{2}{r^3}\n- \\frac{6M}{r^4}\n- 1$$"), ["V = -\\frac{2}{r^3} - \\frac{6M}{r^4} - 1"]);
+    assert_eq!(formulas("- the mass $M$\n- the charge $Q$\n1. for $5\n2. or $x$"), ["M", "Q", "x"]);
+    assert_eq!(formulas("- it costs $5\n- and 10$ more\n\n- $5\n- 10$\n\nso $r\n> 2M$"), [""; 0]);
+    assert_eq!(page("so $r\n> 2M$", &known(&["so $r > 2M$"])).found.len(), 1, "known from the log");
+    // the same at the edges of the screen
+    let log = known(&["the mass $M$\n\n$$V = -\\frac{2}{r^3}\n- \\frac{6M}{r^4}\n- 1$$\n\nthe charge $Q$"]);
+    let hidden = |text: &str| page(text, &log).found.iter().map(|f| f.hidden).collect::<Vec<_>>();
+    assert_eq!(hidden("- \\frac{6M}{r^4}\n- 1$$\n\nthe charge $Q$").iter().filter(|h| h.0 > 0).count(), 1);
+    assert_eq!(hidden(&format!("{}the mass $M$\n\n$$V = -\\frac{{2}}{{r^3}}\n- \\frac{{6M}}{{r^4}}", "\n".repeat(36))).iter().filter(|h| h.1 > 0).count(), 1);
+}
+
+#[test]
 fn text_that_is_no_formula() {
     for text in [
         "it costs $5 or $10, not $15.",
