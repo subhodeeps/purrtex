@@ -93,7 +93,7 @@ Ghostty follows the [graphics protocol of Kitty](https://sw.kovidgoyal.net/kitty
 
 ## Icon
 
-<p align="center"><img src="icon/strip.png" width="480" alt="The purrtex icon and its three variants"></p>
+<p align="center"><img src="icon/strip.png" width="600" alt="The purrtex icon and its four variants"></p>
 
 `swift icons.swift` in the folder `icon` draws the icon and its variants.
 

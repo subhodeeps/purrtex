@@ -20,10 +20,6 @@ struct Pen {
     func line(_ points: [CGPoint], _ width: CGFloat, _ color: UInt32) {
         let path = CGMutablePath(); path.addLines(between: points); stroke(path, width, color)
     }
-    /// A filled shape whose corners are rounded by a line around it
-    func solid(_ path: CGPath, _ width: CGFloat, _ color: UInt32) {
-        c.addPath(path); c.setLineWidth(width); c.setFillColor(rgb(color)); c.setStrokeColor(rgb(color)); c.drawPath(using: .fillStroke)
-    }
     /// The tile has 824 of the 1024 units, like the icons of Apple.
     func tile(light: Bool = false, shadow: Bool = true) {
         if light {  // a white tile looks larger than a dark one of the same size
@@ -66,24 +62,56 @@ func root(_ pen: Pen, _ color: UInt32, _ cursor: UInt32) {
     pen.line([p(588, 684), p(668, 684)], 48, cursor)
 }
 
-/// The signs for a superscript and a subscript as a face: ^_^
-func face(_ pen: Pen, head: UInt32, eye: UInt32, cursor: UInt32) {
-    let h = CGMutablePath()
-    h.move(to: p(512, 736))
-    h.addCurve(to: p(284, 540), control1: p(372, 736), control2: p(284, 664))
-    h.addLine(to: p(284, 326)); h.addLine(to: p(418, 420)); h.addLine(to: p(606, 420)); h.addLine(to: p(740, 326)); h.addLine(to: p(740, 540))
-    h.addCurve(to: p(512, 736), control1: p(740, 664), control2: p(652, 736)); h.closeSubpath()
-    pen.solid(h, 56, head)
-    pen.line([p(346, 562), p(402, 494), p(458, 562)], 48, eye)
-    pen.line([p(566, 562), p(622, 494), p(678, 562)], 48, eye)
-    pen.line([p(472, 654), p(552, 654)], 48, cursor)
+/// A cat that sits with its back to us. Its tail is an integral sign, and the cursor waits for the integrand.
+func integral(_ pen: Pen, _ color: UInt32, _ cursor: UInt32) {
+    let cat = CGMutablePath()
+    cat.move(to: p(442, 724)); cat.addLine(to: p(288, 724))
+    cat.addCurve(to: p(288, 500), control1: p(194, 724), control2: p(194, 570))
+    cat.addLines(between: [p(288, 500), p(260, 312), p(342, 376), p(414, 376), p(496, 312), p(468, 500)])
+    cat.addCurve(to: p(534, 610), control1: p(504, 526), control2: p(528, 566))
+    pen.stroke(cat, 56, color)
+    let tail = CGMutablePath()
+    tail.move(to: p(560, 706)); tail.addCurve(to: p(608, 736), control1: p(570, 724), control2: p(586, 736))
+    tail.addCurve(to: p(672, 512), control1: p(658, 736), control2: p(660, 636))
+    tail.addCurve(to: p(736, 288), control1: p(684, 388), control2: p(686, 288))
+    tail.addCurve(to: p(784, 318), control1: p(758, 288), control2: p(774, 300))
+    pen.stroke(tail, 56, color)
+    pen.line([p(750, 728), p(810, 728)], 48, cursor)
+}
+
+/// A cat that walks to the left. Its back and legs are the letter pi, the bar of the letter is also its chin, and its mouth is the cursor.
+func walkingPi(_ pen: Pen, _ color: UInt32, _ cursor: UInt32) {
+    let cat = CGMutablePath()
+    cat.addLines(between: [p(465, 408), p(474, 278), p(392, 340), p(306, 340), p(224, 278), p(234, 392)])
+    cat.addCurve(to: p(350, 508), control1: p(240, 466), control2: p(276, 508))
+    cat.addLine(to: p(682, 508)); cat.addCurve(to: p(812, 314), control1: p(772, 508), control2: p(804, 446))
+    cat.move(to: p(452, 516)); cat.addCurve(to: p(354, 748), control1: p(452, 616), control2: p(419, 693))
+    cat.move(to: p(636, 516)); cat.addLine(to: p(636, 666)); cat.addCurve(to: p(740, 714), control1: p(636, 758), control2: p(697, 764))
+    pen.stroke(cat, 56, color)
+    pen.line([p(322, 424), p(378, 424)], 48, cursor)
+}
+
+/// A sign of infinity whose left loop is the head of a cat
+func infinity(_ pen: Pen, _ color: UInt32, _ cursor: UInt32) {
+    let cat = CGMutablePath()
+    cat.move(to: p(500, 552)); cat.addCurve(to: p(684, 684), control1: p(560, 617), control2: p(606, 684))
+    cat.addCurve(to: p(824, 536), control1: p(761, 684), control2: p(824, 618))
+    cat.addCurve(to: p(684, 388), control1: p(824, 454), control2: p(761, 388))
+    cat.addCurve(to: p(500, 552), control1: p(590, 388), control2: p(560, 487))
+    cat.addCurve(to: p(334, 684), control1: p(440, 617), control2: p(406, 684))
+    cat.addCurve(to: p(214, 560), control1: p(268, 684), control2: p(214, 628))
+    cat.addLine(to: p(214, 356)); cat.addLine(to: p(296, 420)); cat.addLine(to: p(368, 420)); cat.addLine(to: p(450, 356))
+    cat.addCurve(to: p(500, 552), control1: p(448, 446), control2: p(452, 500))
+    pen.stroke(cat, 56, color)
+    pen.line([p(308, 572), p(368, 572)], 48, cursor)
 }
 
 let icons: [(Pen) -> Void] = [
     { $0.tile(); root($0, white, teal) },
     { $0.tile(light: true); root($0, dark, deepTeal) },
-    { $0.tile(); face($0, head: white, eye: 0x282a2e, cursor: deepTeal) },
-    { $0.tile(light: true); face($0, head: dark, eye: white, cursor: teal) },
+    { $0.tile(); integral($0, white, teal) },
+    { $0.tile(); walkingPi($0, white, teal) },
+    { $0.tile(); infinity($0, white, teal) },
 ]
 // For the start of the README: the tile at the upper left, without a shadow. The free space on the right and below
 // (12 of 84 points) keeps the text and the screenshot away from it in viewers that add no space of their own.
