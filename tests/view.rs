@@ -121,6 +121,10 @@ fn the_end_of_a_word_goes_with_a_broken_formula() {
     assert_eq!((a.as_str(), b.trim_start(), s.pictures()[1].col), (",", "too", 0), "another formula follows");
     let (a, b, _) = drawn("the first line has no space left", "-dimensional space");
     assert_eq!((a.as_str(), b.as_str()), ("", "-dimensional space"));
+    let mut narrow = Session::new(24, 50);
+    narrow.write("a formula that has to shrink $\\sin\\alpha = x + y\r\n+ z + \\beta + w$. The edge\r\nnext\r\n");
+    let (row, p) = (narrow.rows()[0].clone(), narrow.pictures()[0]);
+    assert_eq!((row.chars().nth(p.col + p.cols), narrow.rows()[1].as_str()), (Some('.'), "The edge"), "{p:?}");
     let (_, _, s) = drawn("in this frame", "\x1b[1;31m!\x1b[m Red");
     let screen = s.terminal.screen.screen();
     let mark = (0..50).filter_map(|col| screen.cell(0, col)).find(|c| c.contents() == "!").unwrap();

@@ -196,7 +196,10 @@ impl Layer {
         let begin = if more { first.limit.saturating_sub(first.from + 1) } else { first.to - first.from };
         let end = if f.hidden.1 > 0 { 0 } else { last.to - last.from };
         let (space, at) = if begin >= end { (begin, first) } else { (end, last) };
-        let (picture, cols) = self.picture(&f.tex, room, space, cells, out)?;
+        // a formula that has to shrink leaves space for a period
+        let sign = if at.row < last.row && f.hidden.1 == 0 { word - last.to } else { 0 };
+        let smaller = if (1..=3).contains(&sign) { self.picture(&f.tex, room, space.saturating_sub(sign), cells, out) } else { None };
+        let (picture, cols) = smaller.or_else(|| self.picture(&f.tex, room, space, cells, out))?;
         if f.hidden.1 > 0 {
             return cover(picture, cols, at, None, None);
         }
