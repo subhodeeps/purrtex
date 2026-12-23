@@ -1,5 +1,7 @@
 # purrtex
 
+<p align="center"><img src="icon/icon.png" width="160" alt="The purrtex icon: a square root with the ears of a cat"></p>
+
 `purrtex` draws LaTeX in the terminals [Kitty](https://sw.kovidgoyal.net/kitty/) and [Ghostty](https://ghostty.org). It runs a program such as Claude Code and draws each formula in the place where the program prints its source. It also shows Markdown files and typesets formulas at the zsh prompt. It is written in Rust and does not need LaTeX.
 
 ![Formulas drawn by purrtex in three Kitty windows and one Ghostty window (top right)](screenshots/combined.png)
@@ -53,7 +55,7 @@ This puts the program in `~/.local/bin`, which has to be in your `PATH`. It has 
 
 `purrtex` runs the program in a terminal of its own and keeps a copy of its screen. When a formula appears there, `purrtex` draws it over the source and moves the rest of the line to the left to close the gap. A displayed formula takes the rows of its source and the blank rows around it. If the formula does not fit, it is made smaller, down to 45% of its size.
 
-Each picture is tied to a character cell, so it moves with the text and stays with it in the history. This works in both displays of Claude Code: in fullscreen, where Claude Code scrolls its own screen, and in the classic display, where it prints into the terminal and Kitty scrolls.
+Each picture is tied to a character cell, so it moves with the text and stays with it in the history. This works in both displays of Claude Code: in fullscreen, where Claude Code scrolls its own screen, and in the classic display, where it prints into the terminal and the terminal scrolls.
 
 Claude Code removes some backslashes from LaTeX before it prints, for example the one in `\,`. For this reason `purrtex` reads the original text of the conversation from the log that Claude Code keeps in `~/.claude/projects`.
 
@@ -87,6 +89,12 @@ The math is light gray, for a dark background. The value is `INK` in the same fi
 The folder [`screenshots`](screenshots) also has a picture of [Kitty alone](screenshots/kitty.png) and of [Ghostty alone](screenshots/ghostty.png).
 
 Kitty is the terminal for which `purrtex` is written. Ghostty follows its [graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) and can tie a picture to a character since version 1.4, so the formulas are drawn in the same way. There are two differences: Ghostty does not draw large text, so the main heading of a Markdown file has the normal size, and it has no counterpart to the shortcut for the last reply. In an older version the program runs without `purrtex`.
+
+## Icon
+
+<p align="center"><img src="icon/strip.png" width="480" alt="The purrtex icon and its three variants"></p>
+
+The icon is a square root with the ears of a cat. Its face is made of `^` and `_`, the signs of LaTeX for superscripts and subscripts. `swift icons.swift` in the folder `icon` draws it and the variants.
 
 ## Tests
 
