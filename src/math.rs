@@ -1,0 +1,146 @@
+//! From the source of a formula to a picture that fits the character cells.
+
+use crate::util::Screen;
+use ratex_layout::{layout, to_display_list, LayoutOptions};
+use ratex_render::{render_to_png, RenderOptions};
+use ratex_types::{color::Color, display_item::{DisplayItem, DisplayList}, math_style::MathStyle};
+
+// The terminal font, as fractions of its size (JetBrains Mono)
+const FONT_LINE: f64 = 1.32;
+const FONT_ASCENT: f64 = 1.02;
+const FONT_XHEIGHT: f64 = 0.55;
+/// Math is scaled so that its lowercase letters are as tall as those of the text.
+const MATH_SCALE: f64 = FONT_XHEIGHT / 0.4306;
+/// How far a formula may reach into the next lines, in rows.
+const SPILL_UP: f64 = 0.22;
+const SPILL_DOWN: f64 = 0.08;
+/// The part of an empty row next to it that a displayed formula may use. Two formulas can share such a row.
+const SHARE: f64 = 0.6;
+/// A formula that has to shrink below this part of its size stays as source.
+const SMALLEST: f64 = 0.45;
+/// Color of the math, as red = green = blue
+pub const INK: f32 = 0.8;
+
+/// Where text touches a formula.
+#[derive(Clone, Copy)]
+pub enum Side {
+    None,
+    Left,
+    Right,
+}
+
+/// A drawn formula. It takes `cells` columns of its line; the picture is `cols` x `rows`
+/// and starts `up` rows higher. `above`, `below`: blank rows it needs around the line.
+pub struct Picture {
+    pub png: Vec<u8>,
+    pub cols: usize,
+    pub rows: usize,
+    pub cells: usize,
+    pub up: usize,
+    pub above: usize,
+    pub below: usize,
+}
+
+/// Pixels per em at which the math matches text in cells `ch` pixels high.
+pub fn em(ch: usize) -> f64 {
+    MATH_SCALE * ch as f64 / FONT_LINE
+}
+
+/// A formula with the few forms that RaTeX does not read written in another way.
+fn source(tex: &str) -> String {
+    let s = sub!(r"(?<!\\)%.*\n", tex, "\n"); // a comment; any other % is meant as a character
+    let s = sub!(r"(?<!\\)%", &s, r"\%");
+    let s = sub!(r"\\label\s*\{[^}]*\}|\\(?:begin|end)\{displaymath\}", &s, "");
+    let s = sub!(r"\\mbox(?![A-Za-z])", &s, r"\text");
+    let s = sub!(r"\\(begin|end)\{flalign(\*?)\}", &s, r"\$1{align$2}");
+    let s = sub!(r"\\(begin|end)\{multline(\*?)\}", &s, r"\$1{gather$2}");
+    let s = sub!(r"\\begin\{eqnarray\*?\}", &s, r"\begin{array}{rcl}");
+    let s = sub!(r"\\end\{eqnarray\*?\}", &s, r"\end{array}");
+    if !s.contains(r"\begin") && has!(r"\\\\|(?<!\\)&", &s) {
+        return format!(r"\begin{{aligned}}{s}\end{{aligned}}"); // several lines without an environment
+    }
+    s
+}
+
+/// The parts of a formula to draw, with their size in em, or None if it has an error.
+fn arrange(tex: &str, display: bool) -> Option<DisplayList> {
+    let color = Color { r: INK, g: INK, b: INK, a: 1.0 };
+    let style = if display { MathStyle::Display } else { MathStyle::Text };
+    let nodes = ratex_parser::parse(&source(tex)).ok()?;
+    Some(to_display_list(&layout(&nodes, &LayoutOptions { style, color, ..Default::default() })))
+}
+
+/// Draw a formula on cols x rows cells, x pixels from the left and with its baseline at `line` pixels from the top.
+fn draw(mut list: DisplayList, em: f64, x: f64, line: f64, cols: usize, rows: usize, screen: Screen) -> Option<Vec<u8>> {
+    let (dx, dy) = (x.round() / em, line.round() / em - list.height);
+    for item in &mut list.items {
+        let (DisplayItem::GlyphPath { x, y, .. } | DisplayItem::Line { x, y, .. } | DisplayItem::Rect { x, y, .. } | DisplayItem::Path { x, y, .. }) = item;
+        *x += dx;
+        *y += dy;
+    }
+    // slightly less than the cells, because RaTeX rounds the size up
+    list.width = ((cols * screen.cw) as f64 - 0.1) / em;
+    list.height = ((rows * screen.ch) as f64 - 0.1) / em;
+    list.depth = 0.0;
+    let background_color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    render_to_png(&list, &RenderOptions { font_size: em as f32, padding: 0.0, background_color, ..Default::default() }).ok()
+}
+
+fn count(cells: f64) -> usize {
+    cells.ceil().max(0.0) as usize
+}
+
+/// Typeset a formula at the size of the text. It may need more than one row.
+pub fn typeset(tex: &str, display: bool, side: Side, screen: Screen) -> Option<Picture> {
+    let list = arrange(tex, display)?;
+    let (cw, ch) = (screen.cw as f64, screen.ch as f64);
+    let room = screen.cols.saturating_sub(4).max(1) as f64 * cw;
+    let em = em(screen.ch) * (room / (list.width * em(screen.ch) + 2.0)).min(1.0); // shrink a formula that is too wide
+    let (w, h, d) = (list.width * em, list.height * em, list.depth * em);
+    if display {
+        let (cols, rows) = (count((w + 2.0) / cw), count((h + d) / ch + 0.25));
+        let png = draw(list, em, 1.0, (rows as f64 * ch + h - d) / 2.0, cols, rows, screen)?;
+        return Some(Picture { png, cols, rows, cells: cols, up: 0, above: 0, below: 0 });
+    }
+    let base = FONT_ASCENT / FONT_LINE;
+    let (over, under) = (h / ch - base, d / ch - (1.0 - base));
+    let (up, cells) = (count(over), count(w / cw - 0.25).max(1));
+    let spare = (cells as f64 * cw - w).max(0.0);
+    let x = match side {
+        Side::Left => 0.0,
+        Side::Right => spare,
+        Side::None => spare / 2.0,
+    };
+    let (cols, rows) = (count((x + w + 1.0) / cw), up + 1 + count(under));
+    let png = draw(list, em, x, (up as f64 + base) * ch, cols, rows, screen)?;
+    Some(Picture { png, cols, rows, cells, up, above: count(over - SPILL_UP), below: count(under - SPILL_DOWN) })
+}
+
+/// The rows of a picture that covers the source of a formula. Its first and last row are those above and below the source.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Room {
+    pub display: bool,
+    pub rows: usize,
+    /// Whether the formula may use a part of the first and of the last row
+    pub free: (bool, bool),
+}
+
+/// Typeset a formula for a room of at most `cols` columns, smaller if it has to be. None if it would be too small to read.
+pub fn fit(tex: &str, room: Room, cols: usize, screen: Screen) -> Option<Picture> {
+    let small = (!room.display).then(|| tex.replace("\\dfrac", "\\frac").replace("\\displaystyle", ""));
+    let list = arrange(small.as_deref().unwrap_or(tex), room.display)?;
+    let (cw, ch, em) = (screen.cw as f64, screen.ch as f64, em(screen.ch));
+    let (over, under) = if room.display { (SHARE, SHARE) } else { (SPILL_UP, SPILL_DOWN) };
+    let top = (1.0 - if room.free.0 { over } else { 0.0 }) * ch;
+    let bottom = (room.rows as f64 - 1.0 + if room.free.1 { under } else { 0.0 }) * ch;
+    let scale = ((cols as f64 * cw - 2.0) / (list.width * em)).min((bottom - top) / ((list.height + list.depth) * em)).min(1.0);
+    if scale < SMALLEST {
+        return None;
+    }
+    let em = em * scale;
+    let (h, d) = (list.height * em, list.depth * em);
+    let line = if room.display { (top + bottom + h - d) / 2.0 } else { ((1.0 + FONT_ASCENT / FONT_LINE) * ch).min(bottom - d).max(top + h) };
+    let cols = count((list.width * em + 2.0) / cw).clamp(1, cols);
+    let png = draw(list, em, 1.0, line, cols, room.rows, screen)?;
+    Some(Picture { png, cols, rows: room.rows, cells: cols, up: 0, above: 0, below: 0 })
+}

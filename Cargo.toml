@@ -1,0 +1,23 @@
+[package]
+name = "purrtex"
+version = "0.1.0"
+edition = "2021"
+description = "Show LaTeX and Markdown in Kitty, with typeset math and pictures"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+fancy-regex = "0.22"
+libc = "0.2"
+ratex-layout = "0.1"
+ratex-parser = "0.1"
+ratex-render = { version = "0.1", features = ["embed-fonts"] }
+ratex-types = "0.1"
+serde_json = "1"
+unicode-width = "0.2"
+vt100 = "0.18"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
