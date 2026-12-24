@@ -88,6 +88,7 @@ fn logs_are_followed() {
     std::env::set_current_dir(&here).unwrap();
     let here = std::env::current_dir().unwrap(); // without links
     std::env::set_var("HOME", &home);
+    std::env::remove_var("CLAUDE_CONFIG_DIR");
     let name: String = here.to_str().unwrap().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let folder = home.join(".claude/projects").join(name);
     create_dir_all(&folder).unwrap();
@@ -122,5 +123,9 @@ fn logs_are_followed() {
     // another conversation
     std::fs::write(folder.join("two.jsonl"), line("assistant", text("other $d$"), &[])).unwrap();
     assert_eq!(next(), ["other $d$"]);
+    // the same folder under another name
+    std::fs::rename(home.join(".claude"), home.join("config")).unwrap();
+    std::env::set_var("CLAUDE_CONFIG_DIR", home.join("config"));
+    assert_eq!(reply(1), "other $d$");
     std::fs::remove_dir_all(&home).unwrap();
 }

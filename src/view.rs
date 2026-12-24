@@ -277,7 +277,7 @@ impl View {
         View { theirs, shown: None, held: Vec::new(), lines: 0, dollars: false, inside: false, lost: false, layers: Default::default(), known: Known::default(), codex: false, size }
     }
 
-    fn is_alternate(&self) -> bool {
+    pub fn is_alternate(&self) -> bool {
         self.theirs.screen().alternate_screen()
     }
 

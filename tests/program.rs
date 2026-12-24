@@ -3,7 +3,7 @@
 mod common;
 use common::{size, Terminal};
 use std::fs::{create_dir_all, read_to_string, write};
-use std::io::Error;
+use std::io::{Error, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 use std::path::PathBuf;
@@ -30,7 +30,7 @@ impl Window {
             (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
         };
         let end = || Stdio::from(slave.try_clone().unwrap());
-        command.stdin(end()).stdout(end()).stderr(end()).env("TERM", "xterm-kitty");
+        command.stdin(end()).stdout(end()).stderr(end()).env("TERM", "xterm-kitty").env_remove("CLAUDE_CONFIG_DIR");
         // SAFETY: both calls are allowed between fork and exec.
         let child = unsafe {
             command.pre_exec(|| match libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
@@ -51,6 +51,12 @@ impl Window {
     fn type_in(&self, text: &str) {
         // SAFETY: the pointer and the length describe `text`.
         assert_eq!(unsafe { libc::write(self.master.as_raw_fd(), text.as_ptr().cast(), text.len()) }, text.len() as isize);
+    }
+
+    /// Type in a long text, while the window goes on to show the output.
+    fn paste(&self, text: String) {
+        let mut master = std::fs::File::from(self.master.try_clone().unwrap());
+        std::thread::spawn(move || master.write_all(text.as_bytes()));
     }
 
     /// Read what comes within some milliseconds. False at the end.
@@ -157,6 +163,34 @@ fn input_reaches_the_program() {
     assert_eq!(w.end(), 0);
     // in the line that was typed and in the copy of cat
     assert_eq!(w.terminal.pictures(0).len(), 2);
+}
+
+/// The program writes more than the terminal holds after each part of its input, while the rest of the input waits.
+#[test]
+fn a_long_paste_does_not_stop_a_program_that_writes() {
+    let script = "stty raw -echo; echo ready; got=0; while [ $got -lt 20000 ]; do n=$(dd bs=4096 count=1 2>/dev/null | wc -c); got=$((got+n)); seq 1 5000; done; printf '\\033[2J\\033[Hall %d' $got";
+    let mut w = Window::run(script);
+    w.wait_for("ready");
+    w.paste("p".repeat(20000));
+    w.wait_for("all 20000");
+    assert_eq!(w.end(), 0);
+}
+
+#[test]
+fn a_request_to_end_reaches_the_program() {
+    let mut w = Window::run("trap 'echo asked to end; exit 9' TERM; echo ready; while :; do sleep 0.05; done");
+    w.wait_for("ready");
+    // SAFETY: the process is a child of this one and has not been waited for.
+    unsafe { libc::kill(w.child.id() as i32, libc::SIGTERM) };
+    assert_eq!(w.end(), 9);
+    assert!(w.terminal.rows(0).iter().any(|row| row.contains("asked to end")));
+}
+
+#[test]
+fn a_wrong_setting_is_an_error() {
+    let output = Command::new(PURRTEX).arg("true").env("PURRTEX_COLOR", "red").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("purrtex: PURRTEX_COLOR is \"red\""));
 }
 
 #[test]

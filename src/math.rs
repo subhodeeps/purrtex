@@ -4,13 +4,10 @@ use crate::util::Cells;
 use ratex_layout::{layout, to_display_list, LayoutOptions};
 use ratex_render::{render_to_png, RenderOptions};
 use ratex_types::{color::Color, display_item::{DisplayItem, DisplayList}, math_style::MathStyle};
+use std::sync::OnceLock;
 
-// The terminal font, as fractions of its size (JetBrains Mono)
-const FONT_LINE: f64 = 1.32;
-const FONT_ASCENT: f64 = 1.02;
-const FONT_XHEIGHT: f64 = 0.55;
-/// Math is scaled so that its lowercase letters are as tall as those of the text.
-const MATH_SCALE: f64 = FONT_XHEIGHT / 0.4306;
+/// The x-height of the fonts of KaTeX, as a fraction of their size
+const MATH_XHEIGHT: f64 = 0.4306;
 /// How far a formula may reach into the next lines, in rows.
 const SPILL_UP: f64 = 0.22;
 const SPILL_DOWN: f64 = 0.08;
@@ -18,8 +15,51 @@ const SPILL_DOWN: f64 = 0.08;
 const SHARE: f64 = 0.6;
 /// A formula that has to shrink below this part of its size stays as source.
 const SMALLEST: f64 = 0.45;
-/// Color of the math, as red = green = blue
-pub const INK: f32 = 0.8;
+
+/// The terminal font, as fractions of its size, and the color of the math
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub line: f64,
+    pub ascent: f64,
+    pub xheight: f64,
+    pub ink: [u8; 3],
+}
+
+/// JetBrains Mono on a dark background
+pub const LOOK: Look = Look { line: 1.32, ascent: 1.02, xheight: 0.55, ink: [204; 3] };
+
+impl Look {
+    /// The look with a font such as "1.32 1.02 0.55" (line, ascent and x-height) and a color such as "#cccccc". Empty text changes nothing.
+    pub fn read(font: &str, color: &str) -> Result<Look, String> {
+        let mut look = LOOK;
+        if !font.trim().is_empty() {
+            let sizes: Vec<f64> = font.split_whitespace().filter_map(|n| n.parse().ok()).filter(|n| (0.1..=4.0).contains(n)).collect();
+            match sizes[..] {
+                [line, ascent, xheight] if font.split_whitespace().count() == 3 && ascent <= line => (look.line, look.ascent, look.xheight) = (line, ascent, xheight),
+                _ => return Err(format!("PURRTEX_FONT is {font:?}, but should be line, ascent and x-height, such as \"1.32 1.02 0.55\"")),
+            }
+        }
+        if !color.trim().is_empty() {
+            let digits = color.trim().trim_start_matches('#');
+            let number = u32::from_str_radix(digits, 16).ok().filter(|_| digits.len() == 6 && !digits.starts_with('+'));
+            let [_, ink @ ..] = number.ok_or_else(|| format!("PURRTEX_COLOR is {color:?}, but should be a color such as \"#cccccc\""))?.to_be_bytes();
+            look.ink = ink;
+        }
+        Ok(look)
+    }
+}
+
+/// The look that the variables PURRTEX_FONT and PURRTEX_COLOR ask for
+pub fn look() -> Result<Look, String> {
+    static L: OnceLock<Result<Look, String>> = OnceLock::new();
+    let get = |name| std::env::var(name).unwrap_or_default();
+    L.get_or_init(|| Look::read(&get("PURRTEX_FONT"), &get("PURRTEX_COLOR"))).clone()
+}
+
+/// The same for drawing. The program has checked it at its start.
+fn chosen() -> Look {
+    look().unwrap_or(LOOK)
+}
 
 /// A drawn formula. It takes `cells` columns of its line; the picture is `cols` x `rows`
 /// and starts `up` rows higher. `above`, `below`: blank rows it needs around the line.
@@ -33,9 +73,10 @@ pub struct Picture {
     pub below: usize,
 }
 
-/// Pixels per em at which the math matches text in cells `ch` pixels high.
+/// Pixels per em at which the lowercase letters of the math are as tall as those of text in cells `ch` pixels high.
 pub fn em(ch: usize) -> f64 {
-    MATH_SCALE * ch as f64 / FONT_LINE
+    let Look { line, xheight, .. } = chosen();
+    xheight / MATH_XHEIGHT * ch as f64 / line
 }
 
 /// A formula with the few forms that RaTeX does not read written in another way.
@@ -69,7 +110,8 @@ fn arrange(tex: &str, display: bool) -> Option<DisplayList> {
     if is_monster(tex) {
         return None;
     }
-    let color = Color { r: INK, g: INK, b: INK, a: 1.0 };
+    let [r, g, b] = chosen().ink.map(|c| f32::from(c) / 255.0);
+    let color = Color { r, g, b, a: 1.0 };
     let style = if display { MathStyle::Display } else { MathStyle::Text };
     let nodes = ratex_parser::parse(&source(tex)).ok()?;
     Some(to_display_list(&layout(&nodes, &LayoutOptions { style, color, ..Default::default() })))
@@ -107,7 +149,7 @@ pub fn typeset(tex: &str, display: bool, screen: Cells) -> Option<Picture> {
         let png = draw(list, em, 1.0, (rows as f64 * ch + h - d) / 2.0, cols, rows, screen)?;
         return Some(Picture { png, cols, rows, cells: cols, up: 0, above: 0, below: 0 });
     }
-    let base = FONT_ASCENT / FONT_LINE;
+    let base = chosen().ascent / chosen().line;
     let (over, under) = (h / ch - base, d / ch - (1.0 - base));
     let (up, cells) = (count(over), count(w / cw - 0.25).max(1));
     let x = (cells as f64 * cw - w).max(0.0) / 2.0;
@@ -154,7 +196,7 @@ fn fit_or_panic(tex: &str, room: Room, cols: usize, screen: Cells) -> Option<Fit
     }
     let em = em * scale;
     let (h, d) = (list.height * em, list.depth * em);
-    let line = if room.display { (top + bottom + h - d) / 2.0 } else { ((1.0 + FONT_ASCENT / FONT_LINE) * ch).min(bottom - d).max(top + h) };
+    let line = if room.display { (top + bottom + h - d) / 2.0 } else { ((1.0 + chosen().ascent / chosen().line) * ch).min(bottom - d).max(top + h) };
     let cols = count((list.width * em + 2.0) / cw).clamp(1, cols);
     // the terminal keeps four bytes for each pixel, also for empty ones. A stroke can reach a little out of its box.
     let slack = 1.0 + 0.05 * em;

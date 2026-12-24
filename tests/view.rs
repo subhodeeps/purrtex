@@ -275,7 +275,7 @@ fn a_pager_scrolls() {
         let mut s = Session::new(30, 130);
         s.write("before\r\n$x$ on the main screen\r\n\x1b[?1049h");
         if log {
-            s.view.known.extend(&[text.clone()]);
+            s.view.known.extend(std::slice::from_ref(&text));
         }
         let mut at = 0;
         for _ in 0..400 {

@@ -3,6 +3,7 @@ name = "purrtex"
 version = "0.1.0"
 edition = "2021"
 description = "Show LaTeX and Markdown in Kitty and Ghostty, with typeset math and pictures"
+license = "MIT"
 publish = false
 
 [dependencies]

@@ -38,6 +38,7 @@ fn formulas_in_a_sentence() {
     assert_eq!(formulas(r"it costs $\$5$"), [r"\$5"]);
     assert_eq!(formulas("für $α$ und 漢字 $β$"), ["α", "β"]);
     assert_eq!(formulas(r"about $40\,\mu$as or $3\,\mu$m, the $n$th"), [r"40\,\mu", r"3\,\mu"]);
+    assert_eq!(formulas(r"$|x| < 1$, $|\psi|^2$, $|\psi\rangle$, $|n>$, $|0\rangle\langle 0|$ and $\mu$(r)").len(), 6);
     assert_eq!(page("the $n$th of $n$, not $n$x", &known(&["the $n$th"])).found.len(), 2);
 }
 
@@ -75,6 +76,12 @@ fn text_that_is_no_formula() {
         "awk '{print $1, $2}' | sort -k$3",
         "$1$2",
         r#"printf "$a\n$b\n""#,
+        "sed 's/ $//; s/x$//' file",
+        r"perl -pe 's/^\s+|\s+$//g; s/a$/b/'",
+        "grep -vE '^$|^b$' file",
+        "grep -E '[0-9]$|[a-z]$' file",
+        "echo $?; x=$?",
+        "A=$HOME/${USER} B=$HOME:$(pwd)",
     ] {
         assert_eq!(formulas(text), [""; 0], "{text}");
     }

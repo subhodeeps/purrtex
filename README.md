@@ -64,13 +64,13 @@ This puts the program in `~/.local/bin`, which has to be in your `PATH`. It has 
 
 Each picture is tied to a character cell, so it moves with the text and stays with it in the history. This works in both displays of Claude Code: in fullscreen, where Claude Code scrolls its own screen, and in the classic display, where it prints into the terminal and the terminal scrolls.
 
-Claude Code removes some backslashes from LaTeX before it prints, for example the one in `\,`. For this reason `purrtex` reads the original text of the conversation from the log that Claude Code keeps in `~/.claude/projects`.
+Claude Code removes some backslashes from LaTeX before it prints, for example the one in `\,`. For this reason `purrtex` reads the original text of the conversation from the log that Claude Code keeps in `~/.claude/projects`, or in the folder `projects` of `CLAUDE_CONFIG_DIR` if that variable is set.
 
-Ctrl+Z, a change of the window size and the exit status work as they do without `purrtex`. In another terminal, in tmux, or when the input or output is a file or a pipe, the program runs without `purrtex`.
+Ctrl+Z, a change of the window size, SIGTERM and the exit status work as they do without `purrtex`. In another terminal, in tmux, or when the input or output is a file or a pipe, the program runs without `purrtex`.
 
 ## Supported input
 
-* On the screen of a program: `$...$` and `$$...$$`. Prices such as $5 and variables such as `$HOME` are not read as math.
+* On the screen of a program: `$...$` and `$$...$$`. Prices such as $5, variables such as `$HOME` and the dollar signs of patterns such as `'s/ $//; s/x$//'` are not read as math.
 * In Markdown also `\(...\)`, `\[...\]`, environments such as `align` without delimiters, and a code block with the language `math`. A `\tag` is printed after the equation.
 * Headings, bold, italic, links, lists, quotations, tables and code blocks
 * Local PNG pictures on a line of their own, `![](figure.png)`
@@ -79,9 +79,12 @@ Ctrl+Z, a change of the window size and the exit status work as they do without 
 
 ## Size and color of the math
 
-Math is scaled until its lowercase letters are as tall as those of the text, as in [MathJax](https://docs.mathjax.org/en/v4.0/options/output/chtml.html). The x-height is 0.55 of the font size in JetBrains Mono and 0.43 in the fonts of KaTeX, so the scale is 1.28. For another terminal font, change `FONT_LINE`, `FONT_ASCENT` and `FONT_XHEIGHT` at the top of `src/math.rs`.
+Math is scaled until its lowercase letters are as tall as those of the text, as in [MathJax](https://docs.mathjax.org/en/v4.0/options/output/chtml.html). The x-height is 0.55 of the font size in JetBrains Mono and 0.43 in the fonts of KaTeX, so the scale is 1.28. The math is light gray, for a dark background. Two variables change this, for example in `~/.zshrc`:
 
-The math is light gray, for a dark background. The value is `INK` in the same file.
+```bash
+export PURRTEX_FONT="1.32 1.02 0.55"   # line height, ascent and x-height of the terminal font, divided by its size
+export PURRTEX_COLOR="#333333"         # dark gray, for a light background
+```
 
 ## Limitations
 
@@ -136,6 +139,10 @@ The tests run `purrtex` in a terminal without a window. One test compares this t
 * [latexrenderer](https://github.com/ArbitRandomUser/latexrenderer) draws LaTeX in Neovim.
 * A [fork of glow](https://mil.ad/blog/2026/latex-in-markdown.html) draws displayed equations with an online renderer.
 * [bookokrat](https://github.com/bugzmanov/bookokrat) shows PDF and EPUB files in the terminal.
+
+## License
+
+[MIT](LICENSE)
 
 ## Disclaimer
 

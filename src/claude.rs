@@ -117,10 +117,16 @@ impl Known {
     }
 }
 
+/// The folder in which Claude Code keeps its files
+fn config() -> PathBuf {
+    let get = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    get("CLAUDE_CONFIG_DIR").map_or_else(|| Path::new(&get("HOME").unwrap_or_default()).join(".claude"), PathBuf::from)
+}
+
 /// The logs of the conversations in this folder with their sizes, oldest first.
 fn conversations(here: &Path) -> Vec<(PathBuf, u64)> {
     let name: String = here.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let folder = Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude/projects").join(name);
+    let folder = config().join("projects").join(name);
     let mut logs: Vec<(SystemTime, PathBuf, u64)> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()

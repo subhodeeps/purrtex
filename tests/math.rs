@@ -2,7 +2,7 @@
 
 mod common;
 use common::Random;
-use purrtex::math::{fit, Fitted, Room};
+use purrtex::math::{fit, Fitted, Look, Room, LOOK};
 use purrtex::util::Cells;
 
 const CELLS: Cells = Cells { cols: 120, cw: 17, ch: 36 };
@@ -30,6 +30,15 @@ fn pixels(png: &[u8]) -> Vec<bool> {
 fn ink(f: &Fitted, rows: usize) -> Vec<bool> {
     let drawn: Vec<bool> = pixels(&f.png).chunks(CELLS.ch).map(|r| r.contains(&true)).collect();
     (0..rows).map(|row| row.checked_sub(f.top).and_then(|k| drawn.get(k)).is_some_and(|&d| d)).collect()
+}
+
+#[test]
+fn the_look_is_read_from_text() {
+    assert_eq!(Look::read("", " "), Ok(LOOK));
+    assert_eq!(Look::read("1.2 0.95 0.5", "#102aFF"), Ok(Look { line: 1.2, ascent: 0.95, xheight: 0.5, ink: [16, 42, 255] }));
+    for (font, color) in [("1.2 0.9", ""), ("1.2 0.9 x", ""), ("0.9 1.2 0.5", ""), ("0 0 0", ""), ("1 1 1 1", ""), ("nan 1 1", ""), ("", "#ccc"), ("", "+12345"), ("", "red")] {
+        assert!(Look::read(font, color).is_err(), "{font:?} {color:?}");
+    }
 }
 
 const FORMULAS: &[&str] = &[

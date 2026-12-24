@@ -5,17 +5,25 @@ use crate::util::{terminal, Terminal};
 use crate::view::View;
 use libc::{c_char, c_int, pollfd, termios, winsize};
 use std::ffi::{CStr, CString};
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const PATIENCE: c_int = 30; // milliseconds that an unfinished frame may wait
 const ANSWER: Duration = Duration::from_millis(200); // for the place of the cursor
 const ASK: &[u8] = b"\x1b[6n";
+/// Ends a frame, shows the cursor, and turns off reports of the mouse, of the focus and of pasted text and the keys of Kitty
+const RESET: &[u8] = b"\x1b[?2026l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[0m";
+const FAULT: c_int = 70; // the exit status after a fault in purrtex itself
 
-/// The window has another size. The program has stopped or ended.
+/// The window has another size. The program has stopped or ended. Someone asks purrtex to end.
 static RESIZED: AtomicBool = AtomicBool::new(false);
 static CHANGED: AtomicBool = AtomicBool::new(false);
+static ENDING: AtomicBool = AtomicBool::new(false);
+/// What the last panic said
+static MESSAGE: Mutex<String> = Mutex::new(String::new());
 /// The end of a pipe that ends the wait for input
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
@@ -25,7 +33,12 @@ fn wake() {
 }
 
 extern "C" fn signal(number: c_int) {
-    if number == libc::SIGWINCH { &RESIZED } else { &CHANGED }.store(true, Relaxed);
+    match number {
+        libc::SIGWINCH => &RESIZED,
+        libc::SIGTERM => &ENDING,
+        _ => &CHANGED,
+    }
+    .store(true, Relaxed);
     wake();
 }
 
@@ -59,16 +72,37 @@ fn write_all(fd: c_int, mut data: &[u8]) {
         // SAFETY: the pointer and the length describe `data`.
         match unsafe { libc::write(fd, data.as_ptr().cast(), data.len()) } {
             n if n > 0 => data = &data[n as usize..],
-            _ if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
+            _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {}
             _ => return,
         }
     }
 }
 
-/// What can be read now, or None at the end.
-fn read<'a>(fd: c_int, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+/// Write as much of the input as the program has room for, and keep the rest. To wait for room here would stop both:
+/// a program that is busy writing reads no input until its output has been read.
+fn pass_on(master: c_int, input: &mut Vec<u8>) {
+    let mut done = 0;
+    while done < input.len() {
+        // SAFETY: the pointer and the length describe the rest of `input`.
+        match unsafe { libc::write(master, input[done..].as_ptr().cast(), input.len() - done) } {
+            n if n > 0 => done += n as usize,
+            _ => match std::io::Error::last_os_error().kind() {
+                ErrorKind::Interrupted => {}
+                ErrorKind::WouldBlock => break,
+                _ => done = input.len(), // the program has gone
+            },
+        }
+    }
+    input.drain(..done);
+}
+
+/// What can be read now, which may be nothing, or None at the end.
+fn read(fd: c_int, buffer: &mut [u8]) -> Option<&[u8]> {
     // SAFETY: at most buffer.len() bytes are written to `buffer`.
     let n = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+    if n < 0 && matches!(std::io::Error::last_os_error().kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) {
+        return Some(&[]);
+    }
     (n > 0).then(|| &buffer[..n as usize])
 }
 
@@ -128,11 +162,32 @@ pub fn wrap(command: &[String]) -> c_int {
         eprintln!("purrtex: {}: {}", command[0], std::io::Error::last_os_error());
         return 127;
     }
-    std::panic::set_hook(Box::new(|_| {})); // no messages on the screen of the program
+    // no messages on the screen of the program
+    std::panic::set_hook(Box::new(|panic| {
+        if let Ok(mut message) = MESSAGE.lock() {
+            *message = panic.to_string();
+        }
+    }));
+    let normal = raw();
+    let mut alternate = false;
+    let status = catch_unwind(AssertUnwindSafe(|| follow(command, &pointers, normal, &mut alternate)));
+    if status.is_err() {
+        write_all(1, if alternate { b"\x1b[?1049l" } else { b"" });
+        write_all(1, RESET);
+    }
+    // SAFETY: the settings are those that the terminal had.
+    unsafe { libc::tcsetattr(0, libc::TCSANOW, &normal) };
+    status.unwrap_or_else(|_| {
+        eprintln!("\npurrtex: a fault in purrtex ended the program: {}", MESSAGE.lock().map_or(String::new(), |m| m.clone()));
+        FAULT
+    })
+}
+
+/// Start the program in the new terminal and show its screen until it ends. `alternate` says which screen it uses.
+fn follow(command: &[String], pointers: &[*const c_char], mut normal: termios, alternate: &mut bool) -> c_int {
     let mut data = vec![0u8; 1 << 16];
     let mut fds = [pollfd { fd: 0, events: libc::POLLIN, revents: 0 }; 3];
     let mut size = window();
-    let mut normal = raw();
 
     // where the output will begin; what the user has typed already goes to the program
     let (mut input, mut cursor) = (Vec::new(), None);
@@ -155,13 +210,14 @@ pub fn wrap(command: &[String]) -> c_int {
         }
         libc::pipe(pipe.as_mut_ptr());
         WAKE.store(pipe[1], Relaxed);
-        for number in [libc::SIGWINCH, libc::SIGCHLD] {
+        for number in [libc::SIGWINCH, libc::SIGCHLD, libc::SIGTERM] {
             libc::signal(number, signal as *const () as libc::sighandler_t);
         }
+        libc::fcntl(master, libc::F_SETFL, libc::fcntl(master, libc::F_GETFL) | libc::O_NONBLOCK);
         child
     };
     CHANGED.store(true, Relaxed); // it may have ended already
-    write_all(master, &input);
+    pass_on(master, &mut input);
     let logs = command[0].rsplit('/').next().filter(|&name| name == "claude").map(|_| watch(wake));
     (fds[1].fd, fds[2].fd) = (master, pipe[0]);
     let mut asked: Option<Instant> = None;
@@ -172,6 +228,14 @@ pub fn wrap(command: &[String]) -> c_int {
             // SAFETY: TIOCSWINSZ reads one winsize.
             unsafe { libc::ioctl(master, libc::TIOCSWINSZ, &size) };
         }
+        if ENDING.swap(false, Relaxed) {
+            // the program puts the terminal in order and ends, and purrtex with it
+            // SAFETY: plain C calls. The group is that of the program in front.
+            unsafe {
+                let group = libc::tcgetpgrp(master);
+                libc::kill(if group > 0 { -group } else { child }, libc::SIGTERM);
+            }
+        }
         if view.is_lost() && asked.is_none() {
             write_all(1, ASK);
             asked = Some(Instant::now());
@@ -179,6 +243,7 @@ pub fn wrap(command: &[String]) -> c_int {
         // the program waits while the place of the cursor is asked for
         let asking = asked.is_some_and(|time| time.elapsed() < ANSWER);
         fds[1].fd = if asking { -1 } else { master };
+        fds[1].events = if input.is_empty() { libc::POLLIN } else { libc::POLLIN | libc::POLLOUT };
         let changed = !asking && CHANGED.load(Relaxed);
         let ready = poll(&mut fds, if changed { 0 } else if asking || view.is_waiting() { PATIENCE } else { -1 });
         if ready == 0 && !asking {
@@ -229,13 +294,16 @@ pub fn wrap(command: &[String]) -> c_int {
                         asked = None;
                         view.found(cursor);
                     }
-                    write_all(master, &new);
+                    input.extend(new);
                 }
-                Some(new) => write_all(master, new),
+                Some(new) => input.extend_from_slice(new),
                 None => fds[0].fd = -1, // the terminal has gone
             }
         }
-        if fds[1].revents != 0 && !asking {
+        if !input.is_empty() {
+            pass_on(master, &mut input);
+        }
+        if fds[1].revents & !libc::POLLOUT != 0 && !asking {
             let Some(new) = read(master, &mut data) else {
                 write_all(1, &view.flush());
                 // SAFETY: waits for the child started above.
@@ -243,9 +311,8 @@ pub fn wrap(command: &[String]) -> c_int {
                 break;
             };
             write_all(1, &view.feed(new));
+            *alternate = view.is_alternate();
         }
     }
-    // SAFETY: the settings are those that the terminal had.
-    unsafe { libc::tcsetattr(0, libc::TCSANOW, &normal) };
     exit_code(status)
 }

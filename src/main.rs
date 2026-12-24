@@ -1,4 +1,4 @@
-use purrtex::{claude, page, util, wrap};
+use purrtex::{claude, math, page, util, wrap};
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 
@@ -17,6 +17,9 @@ fn show(markdown: &str, base: &Path) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let is_markdown = |name: &str| [".md", ".markdown"].iter().any(|end| name.to_lowercase().ends_with(end));
+    if let Err(error) = math::look() {
+        util::quit(&format!("purrtex: {error}"));
+    }
     match args.first().map(String::as_str) {
         None if std::io::stdin().is_terminal() => util::quit(HELP),
         None => {

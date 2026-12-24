@@ -140,6 +140,12 @@ fn is_prose(tex: &str) -> bool {
     has!(r"(?:(?<![\\{A-Za-z])[A-Za-z]{2,}[,.;:]?\s+){3}", tex)
 }
 
+/// Whether text between two dollar signs is rather a part of a shell command: `next` is the character behind it.
+/// In sed 's/ $//; s/x$//' it begins with a slash, in grep '^$|^b$' with a bar that has no partner, in $A/${B} a bracket follows.
+fn is_shell(tex: &str, next: char) -> bool {
+    has!(r"^(?:/|[?@#&;].|\|(?!.*(?:>|\\rangle|\\r?[vV]ert|\\mid|\\right))[^|]*$)", tex) || matches!(next, '{' | '(') && !has!(r"\\[A-Za-z]{2}", tex)
+}
+
 /// Whether text that goes on in what looks like a list item is math: it has no words, and a sign that a price does not have.
 fn is_math(tex: &str) -> bool {
     has!(r"[\\^_=]", tex) && !has!(r"(?<![\\{A-Za-z])[A-Za-z]{2,}[,.;:]?\s", tex)
@@ -237,7 +243,7 @@ pub(crate) fn scan_program(screen: &Screen, known: &Known, main: Option<usize>, 
         while let Some(start) = dollars(p, at, false) {
             let double = p.get(start + 1).is_some_and(|c| c.0 == '$');
             let inner = start + 1 + usize::from(double);
-            let end = dollars(p, inner, double).filter(|&e| e > inner && !p[start..e].iter().any(|c| cuts(c)));
+            let end = dollars(p, inner, double).filter(|&e| e > inner && !p[start..e].iter().any(cuts));
             let side = |k: Option<usize>| k.and_then(|k| p.get(k)).map_or(' ', |c| c.0);
             let word = |c: char| c.is_alphanumeric() || c == '$';
             let opens = double || !word(side(start.checked_sub(1))) && !side(Some(inner)).is_whitespace();
@@ -268,6 +274,10 @@ pub(crate) fn scan_program(screen: &Screen, known: &Known, main: Option<usize>, 
                 Some(None) => continue, // it is in code
                 Some(Some(formula)) => formula.tex.clone(),
                 None if !double && is_prose(&source) => continue,
+                None if !double && is_shell(&source, side(Some(end + 1))) => {
+                    at = inner;
+                    continue;
+                }
                 None if source.contains('\n') && !is_math(&source) => {
                     at = inner;
                     continue;
